@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
-import '../state/data_saung_lobster.dart';
-import '../widgets/komponen_ui.dart';
-import 'admin_pages.dart';
-import 'petani_pages.dart';
-import 'profil_page.dart';
-import 'restoran_pages.dart';
+import 'package:saunglobster/screens/admin_pages.dart';
+import 'package:saunglobster/screens/kelola_member_page.dart';
+import 'package:saunglobster/screens/notifikasi_page.dart';
+import 'package:saunglobster/screens/petani_pages.dart';
+import 'package:saunglobster/screens/profil_page.dart';
+import 'package:saunglobster/screens/restoran_pages.dart';
+import 'package:saunglobster/services/notification_service.dart';
+import 'package:saunglobster/state/data_saung_lobster.dart';
+import 'package:saunglobster/widgets/komponen_ui.dart';
 
 class DashboardPage extends StatefulWidget {
   const DashboardPage({super.key});
@@ -103,6 +106,18 @@ class _DashboardPageState extends State<DashboardPage> {
               icon: Icons.add_box_rounded,
               label: 'Tambah Stok',
               onTap: () => bukaDialogKategoriAdmin(context),
+            ),
+            GlassQuickAction(
+              icon: Icons.groups_rounded,
+              label: 'Kelola Member',
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const KelolaMemberPage(),
+                  ),
+                );
+              },
             ),
             GlassQuickAction(
               icon: Icons.person_pin_circle_rounded,
@@ -237,7 +252,103 @@ class _DashboardPageState extends State<DashboardPage> {
                 ),
                 actions: [
                   const ThemeToggleButton(size: 34),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
+                  ValueListenableBuilder<int>(
+                    valueListenable:
+                        NotificationService.instance.jumlahBelumDibaca,
+                    builder: (context, unreadCount, _) {
+                      final dark = isTemaGelap(context);
+                      return Tooltip(
+                        message: 'Notifikasi',
+                        child: GestureDetector(
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const NotifikasiPage(),
+                              ),
+                            );
+                          },
+                          child: SizedBox(
+                            width: 38,
+                            height: 38,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              clipBehavior: Clip.none,
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: dark
+                                        ? Colors.white.withValues(alpha: 0.12)
+                                        : Colors.white.withValues(alpha: 0.85),
+                                    border: Border.all(
+                                      color: dark
+                                          ? Colors.white.withValues(alpha: 0.24)
+                                          : merah.withValues(alpha: 0.25),
+                                      width: 1.2,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: merah.withValues(alpha: 0.18),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 3),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Icon(
+                                    unreadCount > 0
+                                        ? Icons.notifications_active_rounded
+                                        : Icons.notifications_none_rounded,
+                                    size: 18,
+                                    color: dark ? Colors.white : merah,
+                                  ),
+                                ),
+                                if (unreadCount > 0)
+                                  Positioned(
+                                    top: 0,
+                                    right: 0,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1.5,
+                                      ),
+                                      constraints: const BoxConstraints(
+                                        minWidth: 16,
+                                        minHeight: 16,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: merah,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: Colors.white,
+                                          width: 1.2,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        unreadCount > 99
+                                            ? '99+'
+                                            : '$unreadCount',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.bold,
+                                          height: 1.1,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 8),
                   Padding(
                     padding: const EdgeInsets.only(right: 16),
                     child: GlassAvatar(

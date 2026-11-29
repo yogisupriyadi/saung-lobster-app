@@ -1,13 +1,530 @@
 import 'package:flutter/material.dart';
-import '../models/pasokan.dart';
-import '../models/pesanan_restoran.dart';
-import '../state/data_saung_lobster.dart';
-import '../widgets/komponen_ui.dart';
-import 'detail_transaksi_page.dart';
+import 'package:intl/intl.dart';
+import 'package:saunglobster/models/intake_session.dart';
+import 'package:saunglobster/models/pasokan.dart';
+import 'package:saunglobster/models/pesanan_restoran.dart';
+import 'package:saunglobster/screens/detail_transaksi_page.dart';
+import 'package:saunglobster/screens/kelola_member_page.dart';
+import 'package:saunglobster/state/data_saung_lobster.dart';
+import 'package:saunglobster/widgets/komponen_ui.dart';
 
 // =====================================================
-// HELPER FORM ADMIN
+// HELPER FORM ADMIN (KATEGORI, SESI PENERIMAAN, FLASH STOCK, ORDER)
 // =====================================================
+void bukaDialogSesiPenerimaanAdmin(BuildContext context) {
+  final data = DataSaungLobster.instance;
+  final judulCtrl = TextEditingController(
+    text: 'Penerimaan Panen ${DateFormat('dd MMM').format(DateTime.now())}',
+  );
+  final lokasiCtrl = TextEditingController(text: data.gudangAlamat);
+  final kuotaCtrl = TextEditingController(text: '50');
+  final danaCtrl = TextEditingController(text: '10000000');
+  int durasiJam = 12;
+  bool sedangSimpan = false;
+
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: warnaModalSheet(context),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
+    builder: (sheetContext) {
+      return StatefulBuilder(
+        builder: (innerContext, setSheetState) {
+          final teksUtama = warnaTeksUtama(innerContext);
+          final teksSekunder = warnaTeksSekunder(innerContext);
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              16,
+              20,
+              MediaQuery.of(innerContext).viewInsets.bottom + 24,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 42,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: teksSekunder.withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Buka Sesi Penerimaan Panen',
+                    style: TextStyle(
+                      color: teksUtama,
+                      fontSize: 19,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Petani akan melihat sesi ini secara real-time beserta sisa kuota kg.',
+                    style: TextStyle(color: teksSekunder, fontSize: 12),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: judulCtrl,
+                    enabled: !sedangSimpan,
+                    style: TextStyle(color: teksUtama),
+                    decoration: glassInputDecoration(
+                      innerContext,
+                      label: 'Judul Sesi Penerimaan',
+                      hint: 'Misal: Panen Raya Akhir Pekan',
+                      icon: Icons.campaign_outlined,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: lokasiCtrl,
+                    enabled: !sedangSimpan,
+                    maxLines: 2,
+                    style: TextStyle(color: teksUtama),
+                    decoration: glassInputDecoration(
+                      innerContext,
+                      label: 'Lokasi / Gudang Penerimaan',
+                      icon: Icons.warehouse_outlined,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: kuotaCtrl,
+                          enabled: !sedangSimpan,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          style: TextStyle(color: teksUtama),
+                          decoration: glassInputDecoration(
+                            innerContext,
+                            label: 'Target Kuota (kg)',
+                            icon: Icons.scale_outlined,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: danaCtrl,
+                          enabled: !sedangSimpan,
+                          keyboardType: TextInputType.number,
+                          style: TextStyle(color: teksUtama),
+                          decoration: glassInputDecoration(
+                            innerContext,
+                            label: 'Dana Tampung (Rp)',
+                            icon: Icons.payments_outlined,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Durasi Sesi Dibuka:',
+                    style: TextStyle(
+                      color: teksSekunder,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [6, 12, 24, 48].map((jam) {
+                      return ChoiceChip(
+                        label: Text('$jam Jam'),
+                        selected: durasiJam == jam,
+                        onSelected: sedangSimpan
+                            ? null
+                            : (_) => setSheetState(() => durasiJam = jam),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 20),
+                  GlassPrimaryButton(
+                    label: 'Buka Sesi Sekarang',
+                    icon: Icons.check_circle_outline_rounded,
+                    warna: hijau,
+                    isLoading: sedangSimpan,
+                    onPressed: sedangSimpan
+                        ? null
+                        : () async {
+                            final kuota = double.tryParse(
+                                  kuotaCtrl.text.trim().replaceAll(',', '.'),
+                                ) ??
+                                0;
+                            final dana =
+                                double.tryParse(danaCtrl.text.trim()) ?? 0;
+
+                            setSheetState(() => sedangSimpan = true);
+                            final err = await data.bukaSesiPenerimaan(
+                              judul: judulCtrl.text,
+                              lokasi: lokasiCtrl.text,
+                              latitude: data.gudangLat,
+                              longitude: data.gudangLng,
+                              targetKuotaKg: kuota,
+                              danaTampung: dana,
+                              durasi: Duration(hours: durasiJam),
+                            );
+
+                            if (!sheetContext.mounted) return;
+                            setSheetState(() => sedangSimpan = false);
+
+                            if (err != null) {
+                              await GlassFeedbackDialog.show(
+                                innerContext,
+                                isSuccess: false,
+                                title: 'Gagal Membuka Sesi',
+                                message: err,
+                              );
+                              return;
+                            }
+
+                            Navigator.pop(sheetContext);
+                            if (context.mounted) {
+                              await GlassFeedbackDialog.show(
+                                context,
+                                isSuccess: true,
+                                title: 'Sesi Penerimaan Dibuka',
+                                message:
+                                    'Sesi "${judulCtrl.text.trim()}" (kuota ${kuota.toStringAsFixed(0)} kg, aktif $durasiJam jam) kini tampil real-time di aplikasi Petani.',
+                              );
+                            }
+                          },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+
+void bukaDialogAturFlashStock(BuildContext context) {
+  final data = DataSaungLobster.instance;
+  int jamDipilih = 4;
+  final customJamCtrl = TextEditingController();
+  bool sedangSimpan = false;
+
+  showDialog<void>(
+    context: context,
+    builder: (dialogContext) {
+      return StatefulBuilder(
+        builder: (innerContext, setDialogState) {
+          final teksUtama = warnaTeksUtama(innerContext);
+          final teksSekunder = warnaTeksSekunder(innerContext);
+
+          return AlertDialog(
+            title: Text(
+              'Atur / Perpanjang Flash Stock',
+              style: TextStyle(color: teksUtama),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Timer hitung mundur di Katalog Restoran akan otomatis sinkron dengan durasi baru ini.',
+                    style: TextStyle(color: teksSekunder, fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [2, 4, 8, 12, 24].map((jam) {
+                      return ChoiceChip(
+                        label: Text('$jam Jam'),
+                        selected:
+                            customJamCtrl.text.isEmpty && jamDipilih == jam,
+                        onSelected: sedangSimpan
+                            ? null
+                            : (_) => setDialogState(() {
+                                  jamDipilih = jam;
+                                  customJamCtrl.clear();
+                                }),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: customJamCtrl,
+                    enabled: !sedangSimpan,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setDialogState(() {}),
+                    style: TextStyle(color: teksUtama),
+                    decoration: glassInputDecoration(
+                      innerContext,
+                      label: 'Atau durasi custom (jam)',
+                      hint: 'Misal: 6',
+                      icon: Icons.timer_outlined,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed:
+                    sedangSimpan ? null : () => Navigator.pop(dialogContext),
+                child: Text('Batal', style: TextStyle(color: teksSekunder)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: merah,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: sedangSimpan
+                    ? null
+                    : () async {
+                        final custom = int.tryParse(customJamCtrl.text.trim());
+                        final jamFinal =
+                            (custom != null && custom > 0) ? custom : jamDipilih;
+
+                        setDialogState(() => sedangSimpan = true);
+                        final err = await data.perpanjangFlashStock(
+                          Duration(hours: jamFinal),
+                        );
+
+                        if (!dialogContext.mounted) return;
+                        Navigator.pop(dialogContext);
+                        if (context.mounted) {
+                          await GlassFeedbackDialog.show(
+                            context,
+                            isSuccess: err == null,
+                            title: err == null
+                                ? 'Flash Stock Diperpanjang'
+                                : 'Gagal Memperpanjang',
+                            message: err ??
+                                'Sesi Flash Stock Segar kini aktif selama $jamFinal jam ke depan.',
+                          );
+                        }
+                      },
+                child: Text(sedangSimpan ? 'Menyimpan...' : 'Simpan'),
+              ),
+            ],
+          );
+        },
+      );
+    },
+  );
+}
+
+class KartuKontrolSesiPenerimaan extends StatelessWidget {
+  const KartuKontrolSesiPenerimaan({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final data = DataSaungLobster.instance;
+    final aktif = data.sesiPenerimaanAktif;
+    final teksUtama = warnaTeksUtama(context);
+    final teksSekunder = warnaTeksSekunder(context);
+
+    return GlassCard(
+      padding: const EdgeInsets.all(16),
+      borderRadius: 22,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: (aktif.isNotEmpty ? hijau : merah)
+                      .withValues(alpha: 0.16),
+                  border: Border.all(
+                    color: (aktif.isNotEmpty ? hijau : merah)
+                        .withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Icon(
+                  aktif.isNotEmpty
+                      ? Icons.sensors_rounded
+                      : Icons.event_available_rounded,
+                  color: aktif.isNotEmpty ? hijau : merah,
+                  size: 21,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Sesi Penerimaan Panen',
+                      style: TextStyle(
+                        color: teksUtama,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
+                    Text(
+                      aktif.isEmpty
+                          ? 'Belum ada sesi penerimaan aktif saat ini'
+                          : '${aktif.length} sesi aktif dibuka untuk Mitra Panen',
+                      style: TextStyle(color: teksSekunder, fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+              badgeStatus(
+                context,
+                aktif.isNotEmpty ? 'AKTIF' : 'TUTUP',
+                aktif.isNotEmpty ? hijau : teksSekunder,
+              ),
+            ],
+          ),
+          if (aktif.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            ...aktif.map((IntakeSession s) {
+              final batasStr = DateFormat('dd MMM, HH:mm').format(s.bukaHingga);
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  color: isTemaGelap(context)
+                      ? Colors.white.withValues(alpha: 0.05)
+                      : hijau.withValues(alpha: 0.06),
+                  border: Border.all(
+                    color: hijau.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            s.judul,
+                            style: TextStyle(
+                              color: teksUtama,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          'Batas: $batasStr',
+                          style: TextStyle(
+                            color: teksSekunder,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Dana Tampung: ${rupiah(s.danaTampung)} • Sisa Kuota: ${s.sisaKuotaKg.toStringAsFixed(1)} kg',
+                      style: TextStyle(
+                        color: teksSekunder,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Terisi ${s.terisiKg.toStringAsFixed(1)} / ${s.targetKuotaKg.toStringAsFixed(1)} kg',
+                          style: const TextStyle(
+                            color: hijau,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          '${(s.rasioTerisi * 100).toStringAsFixed(0)}%',
+                          style: TextStyle(
+                            color: teksUtama,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: LinearProgressIndicator(
+                        value: s.rasioTerisi,
+                        minHeight: 7,
+                        backgroundColor: hijau.withValues(alpha: 0.16),
+                        valueColor: const AlwaysStoppedAnimation<Color>(hijau),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: merah,
+                          side: BorderSide(color: merah.withValues(alpha: 0.6)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                        ),
+                        onPressed: () async {
+                          final err = await data.tutupSesiPenerimaan(s.id);
+                          if (!context.mounted) return;
+                          await GlassFeedbackDialog.show(
+                            context,
+                            isSuccess: err == null,
+                            title: err == null
+                                ? 'Sesi Ditutup'
+                                : 'Gagal Menutup Sesi',
+                            message: err ??
+                                'Sesi penerimaan "${s.judul}" telah ditutup.',
+                          );
+                        },
+                        icon: const Icon(Icons.stop_circle_outlined, size: 16),
+                        label: const Text(
+                          'Tutup Sesi',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+          const SizedBox(height: 8),
+          GlassPrimaryButton(
+            label: 'Buka Sesi Penerimaan',
+            icon: Icons.add_alarm_rounded,
+            warna: hijau,
+            onPressed: () => bukaDialogSesiPenerimaanAdmin(context),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 void bukaDialogKategoriAdmin(
   BuildContext context, {
   String? editKategori,
@@ -98,7 +615,7 @@ void bukaDialogKategoriAdmin(
               backgroundColor: merah,
               foregroundColor: Colors.white,
             ),
-            onPressed: () {
+            onPressed: () async {
               final beli = double.tryParse(beliCtrl.text.trim()) ?? -1;
               final jual = double.tryParse(jualCtrl.text.trim()) ?? -1;
               final stokVal = double.tryParse(
@@ -107,36 +624,41 @@ void bukaDialogKategoriAdmin(
                   -1;
 
               final err = isEdit
-                  ? data.editKategori(
+                  ? await data.editKategori(
                       kategoriLama: editKategori,
                       namaBaru: namaCtrl.text,
                       beli: beli,
                       jual: jual,
                       stokBaru: stokVal,
                     )
-                  : data.tambahKategoriBaru(
+                  : await data.tambahKategoriBaru(
                       namaKategori: namaCtrl.text,
                       beli: beli,
                       jual: jual,
                       stokAwal: stokVal,
                     );
 
+              if (!dialogContext.mounted) return;
               if (err != null) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(err), backgroundColor: merahTua),
+                await GlassFeedbackDialog.show(
+                  dialogContext,
+                  isSuccess: false,
+                  title: 'Gagal Menyimpan Kategori',
+                  message: err,
                 );
                 return;
               }
               Navigator.pop(dialogContext);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    isEdit
-                        ? 'Kategori, harga & stok diperbarui.'
-                        : 'Kategori baru berhasil ditambahkan.',
-                  ),
-                ),
-              );
+              if (context.mounted) {
+                await GlassFeedbackDialog.show(
+                  context,
+                  isSuccess: true,
+                  title: isEdit ? 'Kategori Diperbarui' : 'Kategori Ditambahkan',
+                  message: isEdit
+                      ? 'Kategori, harga & stok berhasil disinkronkan ke Firestore.'
+                      : 'Kategori "${namaCtrl.text.trim()}" berhasil ditambahkan ke katalog.',
+                );
+              }
             },
             child: Text(isEdit ? 'Simpan' : 'Tambah'),
           ),
@@ -151,6 +673,15 @@ void bukaFormPesananAdmin(
   PesananRestoran? editItem,
 }) {
   final data = DataSaungLobster.instance;
+  if (data.daftarKategori.isEmpty) {
+    GlassFeedbackDialog.show(
+      context,
+      isSuccess: false,
+      title: 'Katalog Belum Tersedia',
+      message: 'Tambahkan minimal satu kategori produk sebelum mencatat order.',
+    );
+    return;
+  }
   final namaCtrl = TextEditingController(text: editItem?.namaRestoran ?? '');
   final hpCtrl = TextEditingController(text: editItem?.noHp ?? '');
   final alamatCtrl = TextEditingController(
@@ -415,7 +946,7 @@ void bukaFormPesananAdmin(
                   backgroundColor: merah,
                   foregroundColor: Colors.white,
                 ),
-                onPressed: () {
+                onPressed: () async {
                   final berat = double.tryParse(
                         beratCtrl.text.trim().replaceAll(',', '.'),
                       ) ??
@@ -423,7 +954,7 @@ void bukaFormPesananAdmin(
                   final harga = double.tryParse(hargaCtrl.text.trim()) ?? 0;
 
                   final err = editItem == null
-                      ? data.tambahPesanan(
+                      ? await data.tambahPesanan(
                           namaRestoran: namaCtrl.text,
                           noHp: hpCtrl.text,
                           alamat: alamatCtrl.text,
@@ -436,8 +967,8 @@ void bukaFormPesananAdmin(
                           jenisKemasan: jenisKemasan,
                           metodePembayaran: metodeBayar,
                         )
-                      : data.editPesanan(
-                          id: editItem.id,
+                      : await data.editPesanan(
+                          orderLama: editItem,
                           namaRestoran: namaCtrl.text,
                           noHp: hpCtrl.text,
                           alamat: alamatCtrl.text,
@@ -450,23 +981,30 @@ void bukaFormPesananAdmin(
                           metodePembayaran: metodeBayar,
                         );
 
+                  if (!dialogContext.mounted) return;
                   if (err != null) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(err), backgroundColor: merahTua),
+                    await GlassFeedbackDialog.show(
+                      dialogContext,
+                      isSuccess: false,
+                      title: 'Gagal Menyimpan Pesanan',
+                      message: err,
                     );
                     return;
                   }
 
                   Navigator.pop(dialogContext);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        editItem == null
-                            ? 'Pesanan dicatat & stok gudang otomatis dipotong.'
-                            : 'Pesanan berhasil diperbarui.',
-                      ),
-                    ),
-                  );
+                  if (context.mounted) {
+                    await GlassFeedbackDialog.show(
+                      context,
+                      isSuccess: true,
+                      title: editItem == null
+                          ? 'Pesanan Dicatat'
+                          : 'Pesanan Diperbarui',
+                      message: editItem == null
+                          ? 'Pesanan berhasil disimpan ke Firestore & stok gudang otomatis dipotong melalui transaksi.'
+                          : 'Perubahan pesanan & penyesuaian stok berhasil disimpan.',
+                    );
+                  }
                 },
                 child: Text(editItem == null ? 'Simpan' : 'Update'),
               ),
@@ -492,6 +1030,16 @@ class BerandaAdmin extends StatelessWidget {
       animation: DataSaungLobster.instance,
       builder: (context, _) {
         final data = DataSaungLobster.instance;
+        if (data.isLoadingFirestore) {
+          return const GlassSkeletonList(itemCount: 4);
+        }
+        if (data.firestoreError != null) {
+          return GlassErrorStateCard(
+            message: data.firestoreError!,
+            onRetry: data.muatUlangFirestore,
+          );
+        }
+
         final akun = data.akunAktif;
         final teksUtama = warnaTeksUtama(context);
         final teksSekunder = warnaTeksSekunder(context);
@@ -503,7 +1051,10 @@ class BerandaAdmin extends StatelessWidget {
             .take(2)
             .toList();
 
-        return ListView(
+        return RefreshIndicator(
+          color: merah,
+          onRefresh: data.muatUlangFirestore,
+          child: ListView(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 118),
           children: [
             GlassCard(
@@ -565,41 +1116,68 @@ class BerandaAdmin extends StatelessWidget {
             ),
             const SizedBox(height: 14),
 
+            const KartuKontrolSesiPenerimaan(),
+            const SizedBox(height: 12),
+
+            kartuMenu(
+              context,
+              ikon: Icons.groups_rounded,
+              judul: 'Kelola Member & Radius Layanan',
+              keterangan:
+                  'Verifikasi petani/restoran & atur radius aktif (${data.maxRadiusKm.toStringAsFixed(0)} km)',
+              warna: emas,
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const KelolaMemberPage(),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 14),
+
             judulBagian(context, 'Ringkasan Operasional'),
-            GridView.count(
-              padding: EdgeInsets.zero,
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              childAspectRatio: 1.42,
-              children: [
-                GlassStatCard(
-                  judul: 'Total Stok',
-                  nilai: '${data.totalStok.toStringAsFixed(1)} kg',
-                  ikon: Icons.warehouse_rounded,
-                  warna: hijau,
-                ),
-                GlassStatCard(
-                  judul: 'Panen Menunggu',
-                  nilai: '${data.jumlahMenunggu} item',
-                  ikon: Icons.pending_actions_rounded,
-                  warna: emas,
-                ),
-                GlassStatCard(
-                  judul: 'Order Aktif',
-                  nilai: '${data.jumlahPesananAktif} order',
-                  ikon: Icons.local_shipping_rounded,
-                  warna: const Color(0xFF3A86FF),
-                ),
-                GlassStatCard(
-                  judul: 'Nilai Aset Stok',
-                  nilai: rupiah(data.totalNilaiStok),
-                  ikon: Icons.payments_rounded,
-                  warna: merah,
-                ),
-              ],
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final tileWidth = (constraints.maxWidth - 12) / 2;
+                final aspectRatio = (tileWidth / 118).clamp(1.18, 1.85);
+                return GridView.count(
+                  padding: EdgeInsets.zero,
+                  crossAxisCount: 2,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  childAspectRatio: aspectRatio,
+                  children: [
+                    GlassStatCard(
+                      judul: 'Total Stok',
+                      nilai: '${data.totalStok.toStringAsFixed(1)} kg',
+                      ikon: Icons.warehouse_rounded,
+                      warna: hijau,
+                    ),
+                    GlassStatCard(
+                      judul: 'Panen Menunggu',
+                      nilai: '${data.jumlahMenunggu} item',
+                      ikon: Icons.pending_actions_rounded,
+                      warna: emas,
+                    ),
+                    GlassStatCard(
+                      judul: 'Order Aktif',
+                      nilai: '${data.jumlahPesananAktif} order',
+                      ikon: Icons.local_shipping_rounded,
+                      warna: const Color(0xFF3A86FF),
+                    ),
+                    GlassStatCard(
+                      judul: 'Nilai Aset Stok',
+                      nilai: rupiah(data.totalNilaiStok),
+                      ikon: Icons.payments_rounded,
+                      warna: merah,
+                    ),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 14),
 
@@ -900,6 +1478,7 @@ class BerandaAdmin extends StatelessWidget {
               onTap: () => onPindahTab?.call(3),
             ),
           ],
+        ),
         );
       },
     );
@@ -995,30 +1574,41 @@ class _PenerimaanPageState extends State<PenerimaanPage> {
                 backgroundColor: hijau,
                 foregroundColor: Colors.white,
               ),
-              onPressed: () {
+              onPressed: () async {
                 final berat = double.tryParse(
                   beratController.text.replaceAll(',', '.'),
                 );
                 if (berat == null) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Masukkan angka berat valid.')),
+                  await GlassFeedbackDialog.show(
+                    dialogContext,
+                    isSuccess: false,
+                    title: 'Berat Tidak Valid',
+                    message: 'Masukkan angka berat timbangan yang valid.',
                   );
                   return;
                 }
-                final err = DataSaungLobster.instance.terimaPasokan(p, berat);
+                final err =
+                    await DataSaungLobster.instance.terimaPasokan(p, berat);
+                if (!dialogContext.mounted) return;
                 if (err != null) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(err), backgroundColor: merahTua),
+                  await GlassFeedbackDialog.show(
+                    dialogContext,
+                    isSuccess: false,
+                    title: 'Gagal Menerima Panen',
+                    message: err,
                   );
                   return;
                 }
                 Navigator.pop(dialogContext);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content:
-                        Text('Panen diterima & stok gudang otomatis bertambah.'),
-                  ),
-                );
+                if (context.mounted) {
+                  await GlassFeedbackDialog.show(
+                    context,
+                    isSuccess: true,
+                    title: 'Panen Diterima',
+                    message:
+                        'Timbangan ${berat.toStringAsFixed(1)} kg (${p.kategori}) berhasil diverifikasi & stok gudang otomatis bertambah.',
+                  );
+                }
               },
               child: const Text('Terima'),
             ),
@@ -1034,6 +1624,16 @@ class _PenerimaanPageState extends State<PenerimaanPage> {
       animation: DataSaungLobster.instance,
       builder: (context, _) {
         final data = DataSaungLobster.instance;
+        if (data.isLoadingFirestore) {
+          return const GlassSkeletonList(itemCount: 4);
+        }
+        if (data.firestoreError != null) {
+          return GlassErrorStateCard(
+            message: data.firestoreError!,
+            onRetry: data.muatUlangFirestore,
+          );
+        }
+
         final daftar = data.cariPasokan(
           kataKunci: kataKunci,
           filterStatus: filterStatus,
@@ -1073,18 +1673,31 @@ class _PenerimaanPageState extends State<PenerimaanPage> {
             ),
             const SizedBox(height: 6),
             Expanded(
-              child: daftar.isEmpty
-                  ? Center(
-                      child: Text(
-                        'Belum ada pengajuan panen yang cocok.',
-                        style: TextStyle(color: teksSekunder),
-                      ),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 118),
-                      itemCount: daftar.length,
-                      itemBuilder: (context, index) {
-                        final p = daftar[index];
+              child: RefreshIndicator(
+                color: merah,
+                onRefresh: data.muatUlangFirestore,
+                child: ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 118),
+                  itemCount: daftar.isEmpty ? 2 : daftar.length + 1,
+                  itemBuilder: (context, rawIndex) {
+                    if (rawIndex == 0) {
+                      return const Padding(
+                        padding: EdgeInsets.only(bottom: 14),
+                        child: KartuKontrolSesiPenerimaan(),
+                      );
+                    }
+                    if (daftar.isEmpty) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 36),
+                        child: Center(
+                          child: Text(
+                            'Belum ada pengajuan panen yang cocok.',
+                            style: TextStyle(color: teksSekunder),
+                          ),
+                        ),
+                      );
+                    }
+                    final p = daftar[rawIndex - 1];
                         final warna = p.status == 'Diterima'
                             ? hijau
                             : p.status == 'Ditolak'
@@ -1119,21 +1732,19 @@ class _PenerimaanPageState extends State<PenerimaanPage> {
                                 children: [
                                   if (p.fotoProdukUrl != null &&
                                       p.fotoProdukUrl!.isNotEmpty) ...[
-                                    ClipRRect(
+                                    AdaptivePhotoView(
+                                      source: p.fotoProdukUrl,
+                                      width: 54,
+                                      height: 54,
+                                      fit: BoxFit.cover,
                                       borderRadius: BorderRadius.circular(12),
-                                      child: Image.network(
-                                        p.fotoProdukUrl!,
+                                      errorWidget: Container(
                                         width: 54,
                                         height: 54,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, _, _) => Container(
-                                          width: 54,
-                                          height: 54,
-                                          color: merah.withValues(alpha: 0.12),
-                                          child: const Icon(
-                                            Icons.image_outlined,
-                                            color: merah,
-                                          ),
+                                        color: merah.withValues(alpha: 0.12),
+                                        child: const Icon(
+                                          Icons.image_outlined,
+                                          color: merah,
                                         ),
                                       ),
                                     ),
@@ -1274,21 +1885,36 @@ class _PenerimaanPageState extends State<PenerimaanPage> {
                                           ),
                                         ),
                                       ),
-                                      onPressed: () => data.tolakPasokan(p),
+                                      onPressed: () async {
+                                        final err = await data.tolakPasokan(p);
+                                        if (!context.mounted) return;
+                                        await GlassFeedbackDialog.show(
+                                          context,
+                                          isSuccess: err == null,
+                                          title: err == null
+                                              ? 'Pengajuan Ditolak'
+                                              : 'Gagal Menolak',
+                                          message: err ??
+                                              'Pengajuan panen dari ${p.namaPetani} telah ditandai ditolak.',
+                                        );
+                                      },
                                       child: const Text('Tolak'),
                                     ),
                                   ] else if (p.status == 'Diterima' &&
                                       !p.danaDicairkan) ...[
                                     ElevatedButton.icon(
-                                      onPressed: () {
-                                        data.cairkanDanaPetani(p.id, true);
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              'Dana ${rupiah(p.totalBayar)} untuk ${p.namaPetani} ditandai cair.',
-                                            ),
-                                          ),
+                                      onPressed: () async {
+                                        final err = await data
+                                            .cairkanDanaPetani(p, true);
+                                        if (!context.mounted) return;
+                                        await GlassFeedbackDialog.show(
+                                          context,
+                                          isSuccess: err == null,
+                                          title: err == null
+                                              ? 'Dana Dicairkan'
+                                              : 'Gagal Mencairkan',
+                                          message: err ??
+                                              'Dana ${rupiah(p.totalBayar)} untuk ${p.namaPetani} telah ditandai cair.',
                                         );
                                       },
                                       style: ElevatedButton.styleFrom(
@@ -1319,13 +1945,17 @@ class _PenerimaanPageState extends State<PenerimaanPage> {
                                       color: teksSekunder,
                                       size: 20,
                                     ),
-                                    onPressed: () {
-                                      data.hapusPasokan(p.id);
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text('Data panen dihapus.'),
-                                        ),
+                                    onPressed: () async {
+                                      final err = await data.hapusPasokan(p);
+                                      if (!context.mounted) return;
+                                      await GlassFeedbackDialog.show(
+                                        context,
+                                        isSuccess: err == null,
+                                        title: err == null
+                                            ? 'Data Panen Dihapus'
+                                            : 'Gagal Menghapus',
+                                        message: err ??
+                                            'Data setoran panen #PSK-${p.id} telah dihapus dari Firestore.',
                                       );
                                     },
                                   ),
@@ -1336,6 +1966,7 @@ class _PenerimaanPageState extends State<PenerimaanPage> {
                         );
                       },
                     ),
+              ),
             ),
           ],
         );
@@ -1375,12 +2006,18 @@ class KatalogAdminPage extends StatelessWidget {
               backgroundColor: merah,
               foregroundColor: Colors.white,
             ),
-            onPressed: () {
-              final err = DataSaungLobster.instance.hapusKategori(kategori);
+            onPressed: () async {
+              final err =
+                  await DataSaungLobster.instance.hapusKategori(kategori);
+              if (!dialogContext.mounted) return;
               Navigator.pop(dialogContext);
-              if (err != null) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(err), backgroundColor: merahTua),
+              if (context.mounted) {
+                await GlassFeedbackDialog.show(
+                  context,
+                  isSuccess: err == null,
+                  title: err == null ? 'Kategori Dihapus' : 'Gagal Menghapus',
+                  message: err ??
+                      'Kategori "$kategori" berhasil dihapus dari Firestore.',
                 );
               }
             },
@@ -1397,10 +2034,24 @@ class KatalogAdminPage extends StatelessWidget {
       animation: DataSaungLobster.instance,
       builder: (context, _) {
         final data = DataSaungLobster.instance;
+        if (data.isLoadingFirestore) {
+          return const GlassSkeletonList(itemCount: 4);
+        }
+        if (data.firestoreError != null) {
+          return GlassErrorStateCard(
+            message: data.firestoreError!,
+            onRetry: data.muatUlangFirestore,
+          );
+        }
+
         final teksUtama = warnaTeksUtama(context);
         final teksSekunder = warnaTeksSekunder(context);
+        final akhirStr = DateFormat('dd MMM, HH:mm').format(data.akhirSesiStok);
 
-        return ListView(
+        return RefreshIndicator(
+          color: merah,
+          onRefresh: data.muatUlangFirestore,
+          child: ListView(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 118),
           children: [
             GlassCard(
@@ -1441,6 +2092,68 @@ class KatalogAdminPage extends StatelessWidget {
                     tooltip: 'Tambah Ukuran / Kategori',
                     onPressed: () => bukaDialogKategoriAdmin(context),
                     icon: const Icon(Icons.add_rounded, size: 26),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            GlassCard(
+              padding: const EdgeInsets.all(14),
+              borderRadius: 20,
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: emas.withValues(alpha: 0.16),
+                      border: Border.all(color: emas.withValues(alpha: 0.45)),
+                    ),
+                    child: const Icon(
+                      Icons.flash_on_rounded,
+                      color: emas,
+                      size: 21,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Sesi Flash Stock Restoran',
+                          style: TextStyle(
+                            color: teksUtama,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        Text(
+                          'Berakhir: $akhirStr',
+                          style: TextStyle(color: teksSekunder, fontSize: 11.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: merah,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                    ),
+                    onPressed: () => bukaDialogAturFlashStock(context),
+                    icon: const Icon(Icons.timer_outlined, size: 15),
+                    label: const Text(
+                      'Atur / Perpanjang',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -1560,6 +2273,7 @@ class KatalogAdminPage extends StatelessWidget {
               );
             }),
           ],
+        ),
         );
       },
     );
@@ -1607,12 +2321,19 @@ class _PesananPageState extends State<PesananPage> {
               backgroundColor: merah,
               foregroundColor: Colors.white,
             ),
-            onPressed: () {
-              DataSaungLobster.instance.hapusPesanan(order.id);
+            onPressed: () async {
+              final err = await DataSaungLobster.instance.hapusPesanan(order);
+              if (!dialogContext.mounted) return;
               Navigator.pop(dialogContext);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Pesanan berhasil dihapus.')),
-              );
+              if (mounted) {
+                await GlassFeedbackDialog.show(
+                  context,
+                  isSuccess: err == null,
+                  title: err == null ? 'Pesanan Dihapus' : 'Gagal Menghapus',
+                  message: err ??
+                      'Pesanan #ORD-${order.id} telah dihapus dan stok dikembalikan (jika belum selesai).',
+                );
+              }
             },
             child: const Text('Hapus'),
           ),
@@ -1627,6 +2348,16 @@ class _PesananPageState extends State<PesananPage> {
       animation: DataSaungLobster.instance,
       builder: (context, _) {
         final data = DataSaungLobster.instance;
+        if (data.isLoadingFirestore) {
+          return const GlassSkeletonList(itemCount: 4);
+        }
+        if (data.firestoreError != null) {
+          return GlassErrorStateCard(
+            message: data.firestoreError!,
+            onRetry: data.muatUlangFirestore,
+          );
+        }
+
         final daftar = data.cariPesanan(
           kataKunci: kataKunci,
           filterStatus: filterStatus,
@@ -1674,17 +2405,25 @@ class _PesananPageState extends State<PesananPage> {
             ),
             const SizedBox(height: 6),
             Expanded(
-              child: daftar.isEmpty
-                  ? Center(
-                      child: Text(
-                        'Belum ada pesanan yang cocok.',
-                        style: TextStyle(color: teksSekunder),
-                      ),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 118),
-                      itemCount: daftar.length,
-                      itemBuilder: (context, index) {
+              child: RefreshIndicator(
+                color: merah,
+                onRefresh: data.muatUlangFirestore,
+                child: daftar.isEmpty
+                    ? ListView(
+                        padding: const EdgeInsets.symmetric(vertical: 80),
+                        children: [
+                          Center(
+                            child: Text(
+                              'Belum ada pesanan yang cocok.',
+                              style: TextStyle(color: teksSekunder),
+                            ),
+                          ),
+                        ],
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 118),
+                        itemCount: daftar.length,
+                        itemBuilder: (context, index) {
                         final o = daftar[index];
                         final warnaKirim = o.statusKirim == 'Selesai'
                             ? hijau
@@ -1833,6 +2572,7 @@ class _PesananPageState extends State<PesananPage> {
                         );
                       },
                     ),
+              ),
             ),
           ],
         );

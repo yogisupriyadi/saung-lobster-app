@@ -1,14 +1,34 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
-import 'screens/login_page.dart';
-import 'state/data_saung_lobster.dart';
-import 'widgets/komponen_ui.dart';
+import 'package:saunglobster/firebase_options.dart';
+import 'package:saunglobster/models/akun_pengguna.dart';
+import 'package:saunglobster/screens/dashboard_page.dart';
+import 'package:saunglobster/screens/login_page.dart';
+import 'package:saunglobster/services/firebase_service.dart';
+import 'package:saunglobster/services/media_location_service.dart';
+import 'package:saunglobster/services/notification_service.dart';
+import 'package:saunglobster/state/data_saung_lobster.dart';
+import 'package:saunglobster/widgets/komponen_ui.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+
+  await NotificationService.instance.initialize();
+  await SaungFirebaseService.instance.seedInitialDataIfEmpty();
+  await MediaLocationService.instance.muatKonfigurasiGudang();
+
   runApp(const SaungLobsterApp());
 }
 
 class SaungLobsterApp extends StatelessWidget {
-  const SaungLobsterApp({super.key});
+  final Widget? homeOverride;
+
+  const SaungLobsterApp({super.key, this.homeOverride});
 
   @override
   Widget build(BuildContext context) {
@@ -18,12 +38,28 @@ class SaungLobsterApp extends StatelessWidget {
         final isDark = DataSaungLobster.instance.isDarkMode;
 
         return MaterialApp(
+          navigatorKey: NotificationService.navigatorKey,
           debugShowCheckedModeBanner: false,
           title: 'SaungLobster',
           themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
           theme: _buildTheme(Brightness.light),
           darkTheme: _buildTheme(Brightness.dark),
-          home: const LoginPage(),
+          builder: (context, child) {
+            final mq = MediaQuery.of(context);
+            final clampedScaler = mq.textScaler.clamp(
+              minScaleFactor: 0.85,
+              maxScaleFactor: 1.15,
+            );
+            return MediaQuery(
+              data: mq.copyWith(textScaler: clampedScaler),
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+                child: child ?? const SizedBox.shrink(),
+              ),
+            );
+          },
+          home: homeOverride ?? const AuthGate(),
         );
       },
     );
@@ -31,6 +67,40 @@ class SaungLobsterApp extends StatelessWidget {
 
   ThemeData _buildTheme(Brightness brightness) {
     final dark = brightness == Brightness.dark;
+    final radius = BorderRadius.circular(18);
+    final normalBorder = OutlineInputBorder(
+      borderRadius: radius,
+      borderSide: BorderSide(
+        color: dark
+            ? Colors.white.withValues(alpha: 0.14)
+            : merah.withValues(alpha: 0.14),
+        width: 1.0,
+      ),
+    );
+    final disabledBorder = OutlineInputBorder(
+      borderRadius: radius,
+      borderSide: BorderSide(
+        color: dark
+            ? Colors.white.withValues(alpha: 0.08)
+            : merah.withValues(alpha: 0.09),
+        width: 1.0,
+      ),
+    );
+    final focusedBorder = OutlineInputBorder(
+      borderRadius: radius,
+      borderSide: BorderSide(
+        color: merah.withValues(alpha: 0.90),
+        width: 1.4,
+      ),
+    );
+    final errorBorder = OutlineInputBorder(
+      borderRadius: radius,
+      borderSide: BorderSide(
+        color: merahTua.withValues(alpha: 0.85),
+        width: 1.2,
+      ),
+    );
+
     return ThemeData(
       brightness: brightness,
       colorScheme: ColorScheme.fromSeed(
@@ -41,6 +111,22 @@ class SaungLobsterApp extends StatelessWidget {
       ),
       scaffoldBackgroundColor: dark ? latarGelap : latarTerang,
       useMaterial3: true,
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: dark
+            ? Colors.white.withValues(alpha: 0.06)
+            : Colors.white.withValues(alpha: 0.72),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 18,
+          vertical: 16,
+        ),
+        border: normalBorder,
+        enabledBorder: normalBorder,
+        focusedBorder: focusedBorder,
+        disabledBorder: disabledBorder,
+        errorBorder: errorBorder,
+        focusedErrorBorder: focusedBorder,
+      ),
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,
         foregroundColor: dark ? Colors.white : const Color(0xFF1F1215),
@@ -78,11 +164,240 @@ class SaungLobsterApp extends StatelessWidget {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: dark ? const Color(0xFF281216) : const Color(0xFF2B1317),
+        backgroundColor: dark
+            ? const Color(0xFF281216)
+            : const Color(0xFF2B1317),
         contentTextStyle: const TextStyle(color: Colors.white),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.15)),
+          side: BorderSide(
+            color: Colors.white.withValues(alpha: 0.15),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Gerbang autentikasi berbasis StreamBuilder FirebaseAuth.authStateChanges().
+class AuthGate extends StatelessWidget {
+  const AuthGate({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<User?>(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, authSnapshot) {
+        return ValueListenableBuilder<bool>(
+          valueListenable: SaungFirebaseService.instance.sedangProsesAuth,
+          builder: (context, sedangProses, _) {
+            // Tahan di LoginPage pada posisi tree & key yang sama selama proses
+            // auth / dialog feedback berjalan agar animasi tidak pernah terpotong.
+            if (sedangProses) {
+              return const LoginPage(key: ValueKey('auth_login_page'));
+            }
+
+            if (authSnapshot.connectionState == ConnectionState.waiting) {
+              return const _ProfileLoadingScreen(
+                subtitle: 'Memeriksa sesi akun...',
+              );
+            }
+
+            final user = authSnapshot.data;
+            if (user == null) {
+              return const LoginPage(key: ValueKey('auth_login_page'));
+            }
+
+            return _SessionProfileGate(
+              key: ValueKey(user.uid),
+              user: user,
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// Memuat dokumen profil `users/{uid}` sebelum masuk ke DashboardPage.
+class _SessionProfileGate extends StatefulWidget {
+  final User user;
+
+  const _SessionProfileGate({super.key, required this.user});
+
+  @override
+  State<_SessionProfileGate> createState() => _SessionProfileGateState();
+}
+
+class _SessionProfileGateState extends State<_SessionProfileGate> {
+  Future<AkunPengguna?>? _profileFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    final cached = DataSaungLobster.instance.akunAktif;
+    if (cached != null && cached.id == widget.user.uid && cached.isActive) {
+      _profileFuture = Future.value(cached);
+    } else {
+      _profileFuture =
+          SaungFirebaseService.instance.loadActiveSessionProfile(widget.user);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<AkunPengguna?>(
+      future: _profileFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const _ProfileLoadingScreen(
+            subtitle: 'Memuat profil & peran akun Anda...',
+          );
+        }
+
+        if (snapshot.hasError) {
+          return Scaffold(
+            body: LiquidBackground(
+              child: SafeArea(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: GlassCard(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.cloud_off_rounded,
+                            color: merah,
+                            size: 46,
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            'Gagal Memuat Profil',
+                            style: TextStyle(
+                              color: warnaTeksUtama(context),
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Periksa koneksi internet Anda lalu coba lagi.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: warnaTeksSekunder(context),
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          GlassPrimaryButton(
+                            label: 'Coba Lagi',
+                            icon: Icons.refresh_rounded,
+                            onPressed: () {
+                              setState(() {
+                                _profileFuture = SaungFirebaseService.instance
+                                    .loadActiveSessionProfile(widget.user);
+                              });
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          TextButton(
+                            onPressed: () => SaungFirebaseService.instance.signOut(),
+                            child: Text(
+                              'Kembali ke Halaman Masuk',
+                              style: TextStyle(
+                                color: warnaTeksSekunder(context),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        final profil = snapshot.data;
+        if (profil == null || !profil.isActive) {
+          return const LoginPage();
+        }
+
+        return const DashboardPage();
+      },
+    );
+  }
+}
+
+class _ProfileLoadingScreen extends StatelessWidget {
+  final String subtitle;
+
+  const _ProfileLoadingScreen({required this.subtitle});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: LiquidBackground(
+        child: SafeArea(
+          child: Column(
+            children: [
+              const SizedBox(height: 28),
+              Container(
+                width: 72,
+                height: 72,
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFFFFF9F5),
+                  border: Border.all(
+                    color: merah.withValues(alpha: 0.35),
+                    width: 1.5,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: merah.withValues(alpha: 0.28),
+                      blurRadius: 20,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: ClipOval(
+                  child: Image.asset(
+                    'assets/images/logo_saung_lobster.jpeg',
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'SAUNG LOBSTER',
+                style: TextStyle(
+                  color: warnaTeksUtama(context),
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 2.5,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  color: warnaTeksSekunder(context),
+                  fontSize: 12.5,
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Expanded(
+                child: GlassSkeletonList(
+                  itemCount: 4,
+                  padding: EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

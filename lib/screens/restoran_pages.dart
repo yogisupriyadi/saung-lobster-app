@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import '../models/pesanan_restoran.dart';
-import '../state/data_saung_lobster.dart';
-import '../widgets/komponen_ui.dart';
-import 'detail_transaksi_page.dart';
+import 'package:saunglobster/models/pesanan_restoran.dart';
+import 'package:saunglobster/screens/detail_transaksi_page.dart';
+import 'package:saunglobster/services/media_location_service.dart';
+import 'package:saunglobster/state/data_saung_lobster.dart';
+import 'package:saunglobster/widgets/komponen_ui.dart';
 
 /// Membuka halaman Checkout lengkap bergaya Shopee
 void bukaCheckoutRestoran(
@@ -12,6 +13,16 @@ void bukaCheckoutRestoran(
   double? beratAwal,
   PesananRestoran? editItem,
 }) {
+  if (DataSaungLobster.instance.daftarKategori.isEmpty) {
+    GlassFeedbackDialog.show(
+      context,
+      isSuccess: false,
+      title: 'Katalog Belum Siap',
+      message:
+          'Daftar produk sedang dimuat dari server. Silakan coba sesaat lagi.',
+    );
+    return;
+  }
   Navigator.push(
     context,
     MaterialPageRoute(
@@ -127,6 +138,7 @@ class _CheckoutRestoranPageState extends State<CheckoutRestoranPage> {
     final alamatCtrl = TextEditingController(text: _alamatKirim);
     double latTemp = _lat;
     double lngTemp = _lng;
+    bool sedangDeteksiGps = false;
 
     showModalBottomSheet(
       context: context,
@@ -139,6 +151,10 @@ class _CheckoutRestoranPageState extends State<CheckoutRestoranPage> {
         builder: (innerContext, setSheetState) {
           final teksUtama = warnaTeksUtama(innerContext);
           final teksSekunder = warnaTeksSekunder(innerContext);
+          final config = MediaLocationService.instance.cachedConfig;
+          final jarakTemp = MediaLocationService.instance
+              .hitungJarakKeGudangSync(latTemp, lngTemp);
+          final dalamRadiusTemp = jarakTemp <= config.maxRadiusKm;
 
           return Padding(
             padding: EdgeInsets.fromLTRB(
@@ -170,6 +186,67 @@ class _CheckoutRestoranPageState extends State<CheckoutRestoranPage> {
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                     ),
+                  ),
+                  const SizedBox(height: 10),
+                  GlassPrimaryButton(
+                    label: 'Gunakan GPS Saat Ini',
+                    icon: Icons.my_location_rounded,
+                    warna: hijau,
+                    isLoading: sedangDeteksiGps,
+                    onPressed: sedangDeteksiGps
+                        ? null
+                        : () async {
+                            setSheetState(() => sedangDeteksiGps = true);
+                            try {
+                              final gps = await MediaLocationService.instance
+                                  .ambilLokasiGpsSaatIni();
+                              if (!innerContext.mounted) return;
+                              setSheetState(() {
+                                alamatCtrl.text = gps.alamatLengkap;
+                                latTemp = gps.latitude;
+                                lngTemp = gps.longitude;
+                              });
+                              if (!gps.dalamJangkauan) {
+                                await GlassFeedbackDialog.show(
+                                  innerContext,
+                                  isSuccess: false,
+                                  title: 'Di Luar Radius Pengiriman',
+                                  message:
+                                      'Lokasi GPS Anda (${gps.jarakKm.toStringAsFixed(1)} km, ${gps.namaKota}) melebihi batas radius pengiriman maksimal ${gps.maxRadiusKm.toStringAsFixed(0)} km dari Gudang Utama.',
+                                );
+                              }
+                            } on MediaLocationException catch (e) {
+                              if (innerContext.mounted) {
+                                await GlassFeedbackDialog.show(
+                                  innerContext,
+                                  isSuccess: false,
+                                  title: e.title,
+                                  message: e.message,
+                                );
+                              }
+                            } finally {
+                              if (innerContext.mounted) {
+                                setSheetState(() => sedangDeteksiGps = false);
+                              }
+                            }
+                          },
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      badgeStatus(
+                        innerContext,
+                        dalamRadiusTemp
+                            ? 'Dalam Jangkauan (${jarakTemp.toStringAsFixed(1)} km)'
+                            : 'Di Luar Radius (${jarakTemp.toStringAsFixed(1)} km)',
+                        dalamRadiusTemp ? hijau : merah,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Maks ${config.maxRadiusKm.toStringAsFixed(0)} km',
+                        style: TextStyle(color: teksSekunder, fontSize: 11),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 12),
                   Text(
@@ -255,15 +332,30 @@ class _CheckoutRestoranPageState extends State<CheckoutRestoranPage> {
     );
   }
 
-  void _buatPesanan() {
+  Future<void> _buatPesanan() async {
     final data = DataSaungLobster.instance;
     final hargaJual = data.hargaJual[_kategori] ?? 0;
     final edit = widget.editItem;
     final statusLunas = _bisaBayarSekarang && _bayarLangsung;
 
+    // Validasi radius pengiriman maksimal 50 km dari Gudang Utama
+    final cekRadius = await MediaLocationService.instance
+        .validasiRadiusKeGudang(_lat, _lng);
+    if (!cekRadius.dalamJangkauan) {
+      if (!mounted) return;
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: 'Di Luar Radius Pengiriman',
+        message:
+            'Alamat pengiriman (${cekRadius.jarakKm.toStringAsFixed(1)} km) melebihi batas maksimal ${cekRadius.maxRadiusKm.toStringAsFixed(0)} km dari Gudang Utama demi menjaga kesegaran lobster hidup.',
+      );
+      return;
+    }
+
     final err = edit != null
-        ? data.editPesanan(
-            id: edit.id,
+        ? await data.editPesanan(
+            orderLama: edit,
             namaRestoran: _namaPenerima,
             noHp: _noHp,
             alamat: _alamatKirim,
@@ -274,8 +366,10 @@ class _CheckoutRestoranPageState extends State<CheckoutRestoranPage> {
             kondisiOrder: _kondisiOrder,
             jenisKemasan: _jenisKemasan,
             metodePembayaran: _metodePembayaran,
+            latitude: _lat,
+            longitude: _lng,
           )
-        : data.tambahPesanan(
+        : await data.tambahPesanan(
             namaRestoran: _namaPenerima,
             noHp: _noHp,
             alamat: _alamatKirim,
@@ -289,25 +383,32 @@ class _CheckoutRestoranPageState extends State<CheckoutRestoranPage> {
             metodePembayaran: _metodePembayaran,
             latitude: _lat,
             longitude: _lng,
+            restoranUid: data.akunAktif?.id,
           );
 
     if (err != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(err), backgroundColor: merahTua),
+      if (!mounted) return;
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: 'Checkout Gagal',
+        message: err,
       );
       return;
     }
 
-    Navigator.pop(context);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          edit != null
-              ? 'Pesanan berhasil diperbarui!'
-              : 'Pesanan berhasil dibuat via $_metodePembayaran.',
-        ),
-      ),
+    if (!mounted) return;
+    await GlassFeedbackDialog.show(
+      context,
+      isSuccess: true,
+      title: edit != null ? 'Pesanan Diperbarui' : 'Checkout Berhasil',
+      message: edit != null
+          ? 'Perubahan pesanan $_kategori (${_beratKg.toStringAsFixed(1)} kg) telah disimpan.'
+          : 'Pesanan $_kategori (${_beratKg.toStringAsFixed(1)} kg) berhasil dibuat via $_metodePembayaran.',
     );
+    if (mounted) {
+      Navigator.pop(context);
+    }
   }
 
   @override
@@ -392,6 +493,37 @@ class _CheckoutRestoranPageState extends State<CheckoutRestoranPage> {
                                 fontSize: 12,
                                 height: 1.35,
                               ),
+                            ),
+                            const SizedBox(height: 8),
+                            Builder(
+                              builder: (_) {
+                                final cfg =
+                                    MediaLocationService.instance.cachedConfig;
+                                final jarak = MediaLocationService.instance
+                                    .hitungJarakKeGudangSync(_lat, _lng);
+                                final ok = jarak <= cfg.maxRadiusKm;
+                                return Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    badgeStatus(
+                                      context,
+                                      ok
+                                          ? 'Dalam Jangkauan'
+                                          : 'Di Luar Radius',
+                                      ok ? hijau : merah,
+                                    ),
+                                    Text(
+                                      '${jarak.toStringAsFixed(1)} km / maks ${cfg.maxRadiusKm.toStringAsFixed(0)} km',
+                                      style: TextStyle(
+                                        color: teksSekunder,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
                             ),
                           ],
                         ),
@@ -1028,16 +1160,31 @@ class BerandaRestoranPage extends StatelessWidget {
       animation: DataSaungLobster.instance,
       builder: (context, _) {
         final data = DataSaungLobster.instance;
+        if (data.isLoadingFirestore) {
+          return const GlassSkeletonList(itemCount: 4);
+        }
+        if (data.firestoreError != null) {
+          return GlassErrorStateCard(
+            message: data.firestoreError!,
+            onRetry: data.muatUlangFirestore,
+          );
+        }
+
         final akun = data.akunAktif;
         final namaResto = akun?.nama ?? 'Pelanggan SaungLobster';
-        final stats = data.analitikRestoran(namaResto);
+        final stats = data.analitikRestoran(namaResto, uid: akun?.id);
         final perKategori = stats['perKategori'] as Map<String, double>;
-        final orderAktif = data.pesananAktifTerbaruResto(namaResto);
-        final orderTerakhir = data.pesananTerakhirResto(namaResto);
+        final orderAktif =
+            data.pesananAktifTerbaruResto(namaResto, uid: akun?.id);
+        final orderTerakhir =
+            data.pesananTerakhirResto(namaResto, uid: akun?.id);
         final teksUtama = warnaTeksUtama(context);
         final teksSekunder = warnaTeksSekunder(context);
 
-        return ListView(
+        return RefreshIndicator(
+          color: merah,
+          onRefresh: data.muatUlangFirestore,
+          child: ListView(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 118),
           children: [
             GlassCard(
@@ -1115,41 +1262,47 @@ class BerandaRestoranPage extends StatelessWidget {
             ],
 
             judulBagian(context, 'Analitik Pembelian'),
-            GridView.count(
-              padding: EdgeInsets.zero,
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              childAspectRatio: 1.42,
-              children: [
-                GlassStatCard(
-                  judul: 'Total Belanja',
-                  nilai: rupiah(stats['totalBelanja'] as double),
-                  ikon: Icons.payments_rounded,
-                  warna: merah,
-                ),
-                GlassStatCard(
-                  judul: 'Total Pembelian',
-                  nilai:
-                      '${(stats['totalKg'] as double).toStringAsFixed(1)} kg',
-                  ikon: Icons.scale_rounded,
-                  warna: hijau,
-                ),
-                GlassStatCard(
-                  judul: 'Order Aktif',
-                  nilai: '${stats['jumlahAktif']} pesanan',
-                  ikon: Icons.local_shipping_rounded,
-                  warna: const Color(0xFF3A86FF),
-                ),
-                GlassStatCard(
-                  judul: 'Tagihan Tempo',
-                  nilai: rupiah(stats['totalTempo'] as double),
-                  ikon: Icons.receipt_long_rounded,
-                  warna: emas,
-                ),
-              ],
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final tileWidth = (constraints.maxWidth - 12) / 2;
+                final aspectRatio = (tileWidth / 118).clamp(1.18, 1.85);
+                return GridView.count(
+                  padding: EdgeInsets.zero,
+                  crossAxisCount: 2,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  childAspectRatio: aspectRatio,
+                  children: [
+                    GlassStatCard(
+                      judul: 'Total Belanja',
+                      nilai: rupiah(stats['totalBelanja'] as double),
+                      ikon: Icons.payments_rounded,
+                      warna: merah,
+                    ),
+                    GlassStatCard(
+                      judul: 'Total Pembelian',
+                      nilai:
+                          '${(stats['totalKg'] as double).toStringAsFixed(1)} kg',
+                      ikon: Icons.scale_rounded,
+                      warna: hijau,
+                    ),
+                    GlassStatCard(
+                      judul: 'Order Aktif',
+                      nilai: '${stats['jumlahAktif']} pesanan',
+                      ikon: Icons.local_shipping_rounded,
+                      warna: const Color(0xFF3A86FF),
+                    ),
+                    GlassStatCard(
+                      judul: 'Tagihan Tempo',
+                      nilai: rupiah(stats['totalTempo'] as double),
+                      ikon: Icons.receipt_long_rounded,
+                      warna: emas,
+                    ),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 14),
 
@@ -1199,6 +1352,7 @@ class BerandaRestoranPage extends StatelessWidget {
               onTap: () => onPindahTab?.call(2),
             ),
           ],
+        ),
         );
       },
     );
@@ -1287,21 +1441,13 @@ class KatalogRestoranPage extends StatefulWidget {
 
 class _KatalogRestoranPageState extends State<KatalogRestoranPage> {
   Timer? _timer;
-  Duration _sisaWaktu = Duration.zero;
 
   @override
   void initState() {
     super.initState();
-    _hitungSisa();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(_hitungSisa);
+      if (mounted) setState(() {});
     });
-  }
-
-  void _hitungSisa() {
-    final diff =
-        DataSaungLobster.instance.akhirSesiStok.difference(DateTime.now());
-    _sisaWaktu = diff.isNegative ? Duration.zero : diff;
   }
 
   @override
@@ -1312,18 +1458,33 @@ class _KatalogRestoranPageState extends State<KatalogRestoranPage> {
 
   @override
   Widget build(BuildContext context) {
-    final jam = _sisaWaktu.inHours.toString().padLeft(2, '0');
-    final menit = (_sisaWaktu.inMinutes % 60).toString().padLeft(2, '0');
-    final detik = (_sisaWaktu.inSeconds % 60).toString().padLeft(2, '0');
-
     return AnimatedBuilder(
       animation: DataSaungLobster.instance,
       builder: (context, _) {
         final data = DataSaungLobster.instance;
+        if (data.isLoadingFirestore) {
+          return const GlassSkeletonList(itemCount: 4);
+        }
+        if (data.firestoreError != null) {
+          return GlassErrorStateCard(
+            message: data.firestoreError!,
+            onRetry: data.muatUlangFirestore,
+          );
+        }
+
+        final diff = data.akhirSesiStok.difference(DateTime.now());
+        final sisaLive = diff.isNegative ? Duration.zero : diff;
+        final jam = sisaLive.inHours.toString().padLeft(2, '0');
+        final menit = (sisaLive.inMinutes % 60).toString().padLeft(2, '0');
+        final detik = (sisaLive.inSeconds % 60).toString().padLeft(2, '0');
+
         final teksUtama = warnaTeksUtama(context);
         final teksSekunder = warnaTeksSekunder(context);
 
-        return ListView(
+        return RefreshIndicator(
+          color: merah,
+          onRefresh: data.muatUlangFirestore,
+          child: ListView(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 118),
           children: [
             GlassCard(
@@ -1512,6 +1673,7 @@ class _KatalogRestoranPageState extends State<KatalogRestoranPage> {
               );
             }),
           ],
+        ),
         );
       },
     );
@@ -1549,25 +1711,45 @@ class PesananRestoranSayaPage extends StatelessWidget {
       animation: DataSaungLobster.instance,
       builder: (context, _) {
         final data = DataSaungLobster.instance;
+        if (data.isLoadingFirestore) {
+          return const GlassSkeletonList(itemCount: 4);
+        }
+        if (data.firestoreError != null) {
+          return GlassErrorStateCard(
+            message: data.firestoreError!,
+            onRetry: data.muatUlangFirestore,
+          );
+        }
+
         final namaResto = data.akunAktif?.nama ?? '';
-        final daftarSaya = data.cariPesanan(hanyaRestoran: namaResto);
+        final daftarSaya = data.cariPesanan(
+          hanyaRestoran: namaResto,
+          hanyaRestoranUid: data.akunAktif?.id,
+        );
         final teksUtama = warnaTeksUtama(context);
         final teksSekunder = warnaTeksSekunder(context);
 
         if (daftarSaya.isEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(
-                'Anda belum memiliki pesanan.\nPilih produk di Katalog Flash Stock untuk memesan.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: teksSekunder),
-              ),
+          return RefreshIndicator(
+            color: merah,
+            onRefresh: data.muatUlangFirestore,
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 90),
+              children: [
+                Text(
+                  'Anda belum memiliki pesanan.\nPilih produk di Katalog Flash Stock untuk memesan.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: teksSekunder),
+                ),
+              ],
             ),
           );
         }
 
-        return ListView.builder(
+        return RefreshIndicator(
+          color: merah,
+          onRefresh: data.muatUlangFirestore,
+          child: ListView.builder(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 118),
           itemCount: daftarSaya.length,
           itemBuilder: (context, index) {
@@ -1674,12 +1856,17 @@ class PesananRestoranSayaPage extends StatelessWidget {
                             size: 19,
                             color: merah,
                           ),
-                          onPressed: () {
-                            data.hapusPesanan(o.id);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Pesanan dibatalkan.'),
-                              ),
+                          onPressed: () async {
+                            final err = await data.hapusPesanan(o);
+                            if (!context.mounted) return;
+                            await GlassFeedbackDialog.show(
+                              context,
+                              isSuccess: err == null,
+                              title: err == null
+                                  ? 'Pesanan Dibatalkan'
+                                  : 'Gagal Membatalkan',
+                              message: err ??
+                                  'Pesanan #ORD-${o.id} dibatalkan dan stok otomatis dikembalikan ke gudang.',
                             );
                           },
                         ),
@@ -1690,6 +1877,7 @@ class PesananRestoranSayaPage extends StatelessWidget {
               ),
             );
           },
+        ),
         );
       },
     );
