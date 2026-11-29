@@ -1,0 +1,177 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // =====================================================
+    // HELPER FUNCTIONS — ISOLASI ROLE SAUNGLOBSTER
+    // =====================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasProfile() {
+      return isSignedIn() && exists(userPath(request.auth.uid));
+    }
+
+    function userData() {
+      return get(userPath(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return hasProfile() && userData().get('isActive', true) == true;
+    }
+
+    function isAdmin() {
+      return isActiveUser() && userData().peran == 'Admin';
+    }
+
+    function isPetani() {
+      return isActiveUser() && userData().peran == 'Petani';
+    }
+
+    function isRestoran() {
+      return isActiveUser() && userData().peran == 'Restoran';
+    }
+
+    // =====================================================
+    // 1. KOLEKSI `users/{uid}`
+    // =====================================================
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+
+      // Pendaftaran akun baru (Petani/Restoran, atau bootstrap pertama Admin)
+      allow create: if isSignedIn() &&
+          request.auth.uid == uid &&
+          (
+            request.resource.data.peran in ['Petani', 'Restoran'] ||
+            (
+              request.resource.data.peran == 'Admin' &&
+              request.auth.token.email == 'admin@saunglobster.com'
+            )
+          );
+
+      // User hanya boleh ubah profilnya sendiri (tidak boleh mengubah peran/status aktif/verifikasi)
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        request.auth.uid == uid &&
+        request.resource.data.peran == resource.data.peran &&
+        request.resource.data.get('isActive', true) == resource.data.get('isActive', true) &&
+        request.resource.data.get('isVerified', false) == resource.data.get('isVerified', false)
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // =====================================================
+    // 2. KOLEKSI `settings/{docId}` (`app_config`)
+    // =====================================================
+    match /settings/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // =====================================================
+    // 3. KOLEKSI `categories/{categoryId}`
+    // =====================================================
+    match /categories/{categoryId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isAdmin();
+
+      // Admin bebas ubah; Restoran hanya boleh update stok (>= 0) saat transaksi checkout/batal
+      allow update: if isAdmin() || (
+        isRestoran() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stok', 'updatedAt']) &&
+        request.resource.data.stok >= 0
+      );
+    }
+
+    // =====================================================
+    // 4. KOLEKSI `intake_sessions/{sessionId}`
+    //    ISOLASI TOTAL: Restoran DILARANG membaca sesi penerimaan panen!
+    // =====================================================
+    match /intake_sessions/{sessionId} {
+      allow read: if isAdmin() || isPetani();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // =====================================================
+    // 5. KOLEKSI `supplies/{supplyId}`
+    //    ISOLASI TOTAL: Restoran DILARANG membaca data pasokan petani!
+    // =====================================================
+    match /supplies/{supplyId} {
+      allow read: if isAdmin() || (
+        isPetani() && resource.data.petaniUid == request.auth.uid
+      );
+
+      allow create: if isAdmin() || (
+        isPetani() &&
+        request.resource.data.petaniUid == request.auth.uid &&
+        request.resource.data.status == 'Menunggu'
+      );
+
+      allow update: if isAdmin() || (
+        isPetani() &&
+        resource.data.petaniUid == request.auth.uid &&
+        resource.data.status == 'Menunggu' &&
+        request.resource.data.status == 'Menunggu'
+      );
+
+      allow delete: if isAdmin() || (
+        isPetani() &&
+        resource.data.petaniUid == request.auth.uid &&
+        resource.data.status == 'Menunggu'
+      );
+    }
+
+    // =====================================================
+    // 6. KOLEKSI `orders/{orderId}`
+    //    ISOLASI TOTAL: Petani DILARANG membaca data pesanan restoran!
+    // =====================================================
+    match /orders/{orderId} {
+      allow read: if isAdmin() || (
+        isRestoran() && resource.data.restoranUid == request.auth.uid
+      );
+
+      allow create: if isAdmin() || (
+        isRestoran() &&
+        request.resource.data.restoranUid == request.auth.uid
+      );
+
+      allow update: if isAdmin() || (
+        isRestoran() &&
+        resource.data.restoranUid == request.auth.uid &&
+        (
+          resource.data.statusKirim == 'Disortir' ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['buktiBayarUrl', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isAdmin() || (
+        isRestoran() &&
+        resource.data.restoranUid == request.auth.uid &&
+        resource.data.statusKirim == 'Disortir'
+      );
+    }
+
+    // =====================================================
+    // 7. KOLEKSI `notifications/{notifId}`
+    // =====================================================
+    match /notifications/{notifId} {
+      allow read: if isActiveUser() && (
+        resource.data.targetUid == request.auth.uid ||
+        resource.data.targetRole == userData().peran ||
+        isAdmin()
+      );
+
+      allow create: if isActiveUser();
+
+      allow update: if isActiveUser() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']);
+
+      allow delete: if isAdmin();
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "168085904810",
+    "project_id": "saung-lobster-app",
+    "storage_bucket": "saung-lobster-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:168085904810:android:caa97e502aaa6dde401fd3",
+        "android_client_info": {
+          "package_name": "com.saunglobster.saunglobster"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB4NQXgn-BYd10X93RTTQqeaNxGUtGce5A"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

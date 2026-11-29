@@ -1,5 +1,10 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 class PesananRestoran {
   final int id;
+  final String docId;
+  final String? restoranUid;
+  final DateTime? createdAt;
   String namaRestoran;
   String noHp;
   String alamat;
@@ -18,9 +23,13 @@ class PesananRestoran {
   String metodePembayaran; // 'Transfer Bank', 'QRIS', 'COD (Tunai)', 'Tempo 7 Hari'
   double latitude;
   double longitude;
+  String? buktiBayarUrl;
 
   PesananRestoran({
     required this.id,
+    String? docId,
+    this.restoranUid,
+    this.createdAt,
     required this.namaRestoran,
     required this.noHp,
     required this.alamat,
@@ -36,10 +45,11 @@ class PesananRestoran {
     this.jenisKemasan = 'Kardus',
     this.biayaKemasan = 0,
     this.garansiHidup = true,
-    this.metodePembayaran = 'Transfer Bank',
+    this.metodePembayaran = 'Transfer Bank (BCA / Mandiri)',
     this.latitude = -6.8588,
     this.longitude = 107.4792,
-  });
+    this.buktiBayarUrl,
+  }) : docId = (docId != null && docId.isNotEmpty) ? docId : 'ord_$id';
 
   double get subtotalProduk => beratKg * hargaJualPerKg;
 
@@ -49,6 +59,82 @@ class PesananRestoran {
   double get labaOrder => subtotalProduk - modalProduk;
 
   double get totalHarga => subtotalProduk + biayaKemasan;
+
+  factory PesananRestoran.fromFirestore(
+    DocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    final data = doc.data() ?? <String, dynamic>{};
+    return PesananRestoran.fromMap(doc.id, data);
+  }
+
+  factory PesananRestoran.fromMap(String docId, Map<String, dynamic> data) {
+    DateTime? parsedCreated;
+    final rawCreated = data['createdAt'];
+    if (rawCreated is Timestamp) {
+      parsedCreated = rawCreated.toDate();
+    } else if (rawCreated is String) {
+      parsedCreated = DateTime.tryParse(rawCreated);
+    }
+
+    final rawId = (data['id'] as num?)?.toInt();
+    final fallbackId = rawId ?? (docId.hashCode.abs() % 90000 + 10000);
+
+    return PesananRestoran(
+      id: fallbackId,
+      docId: docId,
+      restoranUid: data['restoranUid'] as String?,
+      createdAt: parsedCreated,
+      namaRestoran: (data['namaRestoran'] as String?) ?? 'Pelanggan Restoran',
+      noHp: (data['noHp'] as String?) ?? '-',
+      alamat: (data['alamat'] as String?) ?? '-',
+      kategori: (data['kategori'] as String?) ?? 'Lobster 4 Inch',
+      beratKg: (data['beratKg'] as num?)?.toDouble() ?? 0,
+      hargaJualPerKg: (data['hargaJualPerKg'] as num?)?.toDouble() ?? 0,
+      hargaBeliModalPerKg:
+          (data['hargaBeliModalPerKg'] as num?)?.toDouble() ?? 0,
+      tanggal: (data['tanggal'] as String?) ??
+          DateTime.now().toString().substring(0, 10),
+      statusKirim: (data['statusKirim'] as String?) ?? 'Disortir',
+      isLunas: data['isLunas'] as bool? ?? false,
+      catatan: data['catatan'] as String?,
+      kondisiOrder: (data['kondisiOrder'] as String?) ?? 'Lobster Hidup',
+      jenisKemasan: (data['jenisKemasan'] as String?) ?? 'Kardus',
+      biayaKemasan: (data['biayaKemasan'] as num?)?.toDouble() ?? 0,
+      garansiHidup: data['garansiHidup'] as bool? ?? true,
+      metodePembayaran: (data['metodePembayaran'] as String?) ??
+          'Transfer Bank (BCA / Mandiri)',
+      latitude: (data['latitude'] as num?)?.toDouble() ?? -6.8588,
+      longitude: (data['longitude'] as num?)?.toDouble() ?? 107.4792,
+      buktiBayarUrl: data['buktiBayarUrl'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toMap({bool isNew = false}) {
+    return {
+      'id': id,
+      'restoranUid': restoranUid,
+      'namaRestoran': namaRestoran,
+      'noHp': noHp,
+      'alamat': alamat,
+      'kategori': kategori,
+      'beratKg': beratKg,
+      'hargaJualPerKg': hargaJualPerKg,
+      'hargaBeliModalPerKg': hargaBeliModalPerKg,
+      'tanggal': tanggal,
+      'statusKirim': statusKirim,
+      'isLunas': isLunas,
+      'catatan': catatan,
+      'kondisiOrder': kondisiOrder,
+      'jenisKemasan': jenisKemasan,
+      'biayaKemasan': biayaKemasan,
+      'garansiHidup': garansiHidup,
+      'metodePembayaran': metodePembayaran,
+      'latitude': latitude,
+      'longitude': longitude,
+      'buktiBayarUrl': buktiBayarUrl,
+      if (isNew) 'createdAt': FieldValue.serverTimestamp(),
+    };
+  }
 
   void perbaruiData({
     required String namaRestoranBaru,

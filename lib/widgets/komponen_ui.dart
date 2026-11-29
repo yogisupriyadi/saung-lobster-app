@@ -1,8 +1,12 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
-import '../models/akun_pengguna.dart';
-import '../state/data_saung_lobster.dart';
+import 'package:flutter/services.dart';
+import 'package:shimmer/shimmer.dart';
+import 'package:saunglobster/models/akun_pengguna.dart';
+import 'package:saunglobster/state/data_saung_lobster.dart';
 
 const merah = Color(0xFFE63946);
 const merahTua = Color(0xFF9E1B24);
@@ -258,12 +262,13 @@ class GlassCard extends StatelessWidget {
   }
 }
 
-/// Tombol utama merah berkilau
+/// Tombol utama merah berkilau dengan dukungan animasi loading kaca halus
 class GlassPrimaryButton extends StatelessWidget {
   final String label;
   final IconData? icon;
   final VoidCallback? onPressed;
   final Color warna;
+  final bool isLoading;
 
   const GlassPrimaryButton({
     super.key,
@@ -271,30 +276,49 @@ class GlassPrimaryButton extends StatelessWidget {
     required this.onPressed,
     this.icon,
     this.warna = merah,
+    this.isLoading = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final aktif = onPressed != null;
-    return Container(
-      height: 50,
+    final aktif = onPressed != null && !isLoading;
+    final gelapWarna = Color.lerp(warna, Colors.black, 0.25)!;
+
+    final List<Color> gradColors;
+    if (isLoading) {
+      gradColors = [
+        warna.withValues(alpha: 0.75),
+        gelapWarna.withValues(alpha: 0.75),
+      ];
+    } else if (aktif) {
+      gradColors = [warna, gelapWarna];
+    } else {
+      gradColors = [
+        warna.withValues(alpha: 0.42),
+        gelapWarna.withValues(alpha: 0.42),
+      ];
+    }
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      height: 52,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: aktif
-              ? [warna, Color.lerp(warna, Colors.black, 0.25)!]
-              : [Colors.grey.shade500, Colors.grey.shade600],
+          colors: gradColors,
         ),
         border: Border.all(
-          color: Colors.white.withValues(alpha: aktif ? 0.34 : 0.14),
+          color: Colors.white.withValues(
+            alpha: aktif ? 0.34 : (isLoading ? 0.26 : 0.16),
+          ),
         ),
-        boxShadow: aktif
+        boxShadow: (aktif || isLoading)
             ? [
                 BoxShadow(
-                  color: warna.withValues(alpha: 0.35),
-                  blurRadius: 15,
+                  color: warna.withValues(alpha: isLoading ? 0.22 : 0.34),
+                  blurRadius: 16,
                   offset: const Offset(0, 6),
                 ),
               ]
@@ -303,26 +327,43 @@ class GlassPrimaryButton extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: onPressed,
-          borderRadius: BorderRadius.circular(16),
+          onTap: aktif ? onPressed : null,
+          borderRadius: BorderRadius.circular(18),
           child: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, color: Colors.white, size: 19),
-                  const SizedBox(width: 8),
-                ],
-                Text(
-                  label,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                    letterSpacing: 0.3,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isLoading) ...[
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ] else if (icon != null) ...[
+                    Icon(icon, color: Colors.white, size: 19),
+                    const SizedBox(width: 8),
+                  ],
+                  Flexible(
+                    child: Text(
+                      isLoading ? 'Memproses...' : label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        letterSpacing: 0.3,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -445,10 +486,12 @@ class GlassAvatar extends StatelessWidget {
       ),
       child: ClipOval(
         child: (foto != null && foto.isNotEmpty)
-            ? Image.network(
-                foto,
+            ? AdaptivePhotoView(
+                source: foto,
+                width: radius * 2,
+                height: radius * 2,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _teksInisial(),
+                errorWidget: _teksInisial(),
               )
             : _teksInisial(),
       ),
@@ -1202,7 +1245,7 @@ class GlassStatCard extends StatelessWidget {
   }
 }
 
-/// Dekorasi input kaca adaptif (Dark & Light)
+/// Dekorasi input Liquid Glass adaptif (Dark & Light) dengan keenam border membulat 18px
 InputDecoration glassInputDecoration(
   BuildContext context, {
   required String label,
@@ -1211,12 +1254,52 @@ InputDecoration glassInputDecoration(
   Widget? suffixIcon,
 }) {
   final dark = isTemaGelap(context);
+  final radius = BorderRadius.circular(18);
+  final normalBorder = OutlineInputBorder(
+    borderRadius: radius,
+    borderSide: BorderSide(
+      color: dark
+          ? Colors.white.withValues(alpha: 0.14)
+          : merah.withValues(alpha: 0.14),
+      width: 1.0,
+    ),
+  );
+  final disabledBorder = OutlineInputBorder(
+    borderRadius: radius,
+    borderSide: BorderSide(
+      color: dark
+          ? Colors.white.withValues(alpha: 0.08)
+          : merah.withValues(alpha: 0.09),
+      width: 1.0,
+    ),
+  );
+  final focusedBorder = OutlineInputBorder(
+    borderRadius: radius,
+    borderSide: BorderSide(
+      color: merah.withValues(alpha: 0.90),
+      width: 1.4,
+    ),
+  );
+  final errorBorder = OutlineInputBorder(
+    borderRadius: radius,
+    borderSide: BorderSide(
+      color: merahTua.withValues(alpha: 0.85),
+      width: 1.2,
+    ),
+  );
+
   return InputDecoration(
     labelText: label,
     hintText: hint,
     labelStyle: TextStyle(color: warnaTeksSekunder(context), fontSize: 13),
+    floatingLabelStyle: TextStyle(
+      color: dark ? const Color(0xFFFF858D) : merah,
+      fontSize: 13,
+      fontWeight: FontWeight.w600,
+    ),
     hintStyle: TextStyle(
-      color: warnaTeksSekunder(context).withValues(alpha: 0.55),
+      color: warnaTeksSekunder(context).withValues(alpha: 0.52),
+      fontSize: 13,
     ),
     prefixIcon: icon != null
         ? Icon(icon, color: warnaTeksSekunder(context), size: 19)
@@ -1224,21 +1307,15 @@ InputDecoration glassInputDecoration(
     suffixIcon: suffixIcon,
     filled: true,
     fillColor: dark
-        ? Colors.white.withValues(alpha: 0.07)
-        : Colors.white.withValues(alpha: 0.78),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(15),
-      borderSide: BorderSide(
-        color: dark
-            ? Colors.white.withValues(alpha: 0.18)
-            : merah.withValues(alpha: 0.20),
-      ),
-    ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(15),
-      borderSide: const BorderSide(color: merah, width: 1.5),
-    ),
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.white.withValues(alpha: 0.72),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+    border: normalBorder,
+    enabledBorder: normalBorder,
+    focusedBorder: focusedBorder,
+    disabledBorder: disabledBorder,
+    errorBorder: errorBorder,
+    focusedErrorBorder: focusedBorder,
   );
 }
 
@@ -1338,3 +1415,884 @@ Widget badgeStatus(BuildContext context, String teks, Color warna) {
 }
 
 String rupiah(double angka) => DataSaungLobster.formatRupiah(angka);
+
+/// Kartu Skeleton Shimmer Liquid Glass adaptif Dark & Light Mode
+class GlassSkeletonCard extends StatelessWidget {
+  final double? height;
+  final double borderRadius;
+  final EdgeInsetsGeometry? margin;
+  final bool showAvatar;
+  final int lines;
+
+  const GlassSkeletonCard({
+    super.key,
+    this.height,
+    this.borderRadius = 22,
+    this.margin,
+    this.showAvatar = true,
+    this.lines = 3,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = isTemaGelap(context);
+    final baseColor = dark
+        ? Colors.white.withValues(alpha: 0.10)
+        : merah.withValues(alpha: 0.09);
+    final highlightColor = dark
+        ? Colors.white.withValues(alpha: 0.28)
+        : Colors.white.withValues(alpha: 0.92);
+    final barColor = dark ? Colors.white : const Color(0xFFFFD6DA);
+
+    return GlassCard(
+      margin: margin,
+      borderRadius: borderRadius,
+      padding: const EdgeInsets.all(16),
+      child: SizedBox(
+        height: height,
+        child: Shimmer.fromColors(
+          baseColor: baseColor,
+          highlightColor: highlightColor,
+          period: const Duration(milliseconds: 1350),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              if (showAvatar) ...[
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: barColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 14),
+              ],
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      height: 14,
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: barColor,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    if (lines >= 2) ...[
+                      const SizedBox(height: 10),
+                      FractionallySizedBox(
+                        widthFactor: 0.72,
+                        child: Container(
+                          height: 11,
+                          decoration: BoxDecoration(
+                            color: barColor,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (lines >= 3) ...[
+                      const SizedBox(height: 8),
+                      FractionallySizedBox(
+                        widthFactor: 0.48,
+                        child: Container(
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: barColor,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Daftar Skeleton Shimmer Liquid Glass adaptif Dark & Light Mode
+class GlassSkeletonList extends StatelessWidget {
+  final int itemCount;
+  final EdgeInsetsGeometry padding;
+  final double itemSpacing;
+  final double? cardHeight;
+  final bool showAvatar;
+  final bool shrinkWrap;
+  final ScrollPhysics? physics;
+
+  const GlassSkeletonList({
+    super.key,
+    this.itemCount = 4,
+    this.padding = const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+    this.itemSpacing = 14,
+    this.cardHeight,
+    this.showAvatar = true,
+    this.shrinkWrap = false,
+    this.physics,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.separated(
+      padding: padding,
+      shrinkWrap: shrinkWrap,
+      physics: physics,
+      itemCount: itemCount,
+      separatorBuilder: (_, _) => SizedBox(height: itemSpacing),
+      itemBuilder: (_, index) => GlassSkeletonCard(
+        height: cardHeight,
+        showAvatar: showAvatar,
+        lines: index == 0 ? 3 : 2,
+      ),
+    );
+  }
+}
+
+/// Kartu state error kaca buram dengan tombol "Coba Lagi"
+class GlassErrorStateCard extends StatelessWidget {
+  final String title;
+  final String message;
+  final VoidCallback onRetry;
+
+  const GlassErrorStateCard({
+    super.key,
+    this.title = 'Koneksi Terputus',
+    required this.message,
+    required this.onRetry,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: GlassCard(
+          padding: const EdgeInsets.all(24),
+          borderRadius: 24,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 58,
+                height: 58,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: merah.withValues(alpha: 0.16),
+                  border: Border.all(color: merah.withValues(alpha: 0.45)),
+                ),
+                child: const Icon(
+                  Icons.cloud_off_rounded,
+                  color: merah,
+                  size: 30,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: warnaTeksUtama(context),
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: warnaTeksSekunder(context),
+                  fontSize: 12.5,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: GlassPrimaryButton(
+                  label: 'Coba Lagi',
+                  icon: Icons.refresh_rounded,
+                  onPressed: onRetry,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Widget foto adaptif yang mendukung Data URI Base64 (`data:image/...;base64,...`)
+/// maupun URL jaringan (`http`/`https`) secara aman tanpa error.
+class AdaptivePhotoView extends StatelessWidget {
+  final String? source;
+  final double? width;
+  final double? height;
+  final BoxFit fit;
+  final BorderRadius? borderRadius;
+  final Widget? errorWidget;
+
+  const AdaptivePhotoView({
+    super.key,
+    required this.source,
+    this.width,
+    this.height,
+    this.fit = BoxFit.cover,
+    this.borderRadius,
+    this.errorWidget,
+  });
+
+  Uint8List? _decodeBase64(String raw) {
+    try {
+      final commaIndex = raw.indexOf(',');
+      final payload = commaIndex >= 0 ? raw.substring(commaIndex + 1) : raw;
+      return base64Decode(payload.trim());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Widget _defaultFallback(BuildContext context) {
+    return Container(
+      width: width,
+      height: height,
+      color: merah.withValues(alpha: 0.12),
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.image_outlined,
+        color: warnaTeksSekunder(context),
+        size: 24,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = source?.trim() ?? '';
+    final fallback = errorWidget ?? _defaultFallback(context);
+
+    Widget content;
+    if (trimmed.isEmpty) {
+      content = fallback;
+    } else if (trimmed.startsWith('data:image')) {
+      final bytes = _decodeBase64(trimmed);
+      if (bytes == null || bytes.isEmpty) {
+        content = fallback;
+      } else {
+        content = Image.memory(
+          bytes,
+          width: width,
+          height: height,
+          fit: fit,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) => fallback,
+        );
+      }
+    } else if (trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://')) {
+      content = Image.network(
+        trimmed,
+        width: width,
+        height: height,
+        fit: fit,
+        errorBuilder: (_, _, _) => fallback,
+        loadingBuilder: (context, child, loadingProgress) {
+          if (loadingProgress == null) return child;
+          return Container(
+            width: width,
+            height: height,
+            color: merah.withValues(alpha: 0.08),
+            alignment: Alignment.center,
+            child: const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: merah,
+              ),
+            ),
+          );
+        },
+      );
+    } else {
+      content = fallback;
+    }
+
+    if (borderRadius != null) {
+      return ClipRRect(borderRadius: borderRadius!, child: content);
+    }
+    return content;
+  }
+}
+
+/// Dialog preview gambar layar penuh dengan zoom/pinch (`InteractiveViewer`)
+Future<void> showFullscreenPhotoDialog(
+  BuildContext context, {
+  required String source,
+  String title = 'Pratinjau Foto',
+}) {
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: title,
+    barrierColor: Colors.black.withValues(alpha: 0.86),
+    transitionDuration: const Duration(milliseconds: 240),
+    pageBuilder: (dialogContext, _, _) {
+      return SafeArea(
+        child: Material(
+          type: MaterialType.transparency,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: InteractiveViewer(
+                  minScale: 0.9,
+                  maxScale: 4.5,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: AdaptivePhotoView(
+                        source: source,
+                        fit: BoxFit.contain,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 12,
+                left: 16,
+                right: 16,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(24),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(24),
+                        color: Colors.black.withValues(alpha: 0.48),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.22),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.zoom_in_rounded,
+                            color: Colors.white70,
+                            size: 19,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => Navigator.of(dialogContext).pop(),
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                bottom: 20,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      color: Colors.black.withValues(alpha: 0.55),
+                    ),
+                    child: const Text(
+                      'Cubit layar untuk memperbesar / perkecil',
+                      style: TextStyle(color: Colors.white70, fontSize: 11.5),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+    transitionBuilder: (_, animation, _, child) {
+      return FadeTransition(
+        opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+        child: child,
+      );
+    },
+  );
+}
+
+/// Dialog umpan balik kaca buram dengan AnimationController, HapticFeedback,
+/// efek pulse ring & PathMetrics.extractPath untuk sukses, atau shake animation untuk gagal.
+class GlassFeedbackDialog extends StatefulWidget {
+  final bool isSuccess;
+  final String title;
+  final String message;
+  final String buttonLabel;
+  final Duration? autoCloseAfter;
+
+  const GlassFeedbackDialog({
+    super.key,
+    required this.isSuccess,
+    required this.title,
+    required this.message,
+    this.buttonLabel = 'Tutup',
+    this.autoCloseAfter,
+  });
+
+  static Future<void> show(
+    BuildContext context, {
+    required bool isSuccess,
+    required String title,
+    required String message,
+    String buttonLabel = 'Tutup',
+    Duration? autoCloseAfter,
+  }) {
+    return showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: title,
+      barrierColor: Colors.black.withValues(alpha: 0.50),
+      transitionDuration: const Duration(milliseconds: 300),
+      pageBuilder: (dialogContext, _, _) {
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 26),
+            child: GlassFeedbackDialog(
+              isSuccess: isSuccess,
+              title: title,
+              message: message,
+              buttonLabel: buttonLabel,
+              autoCloseAfter: autoCloseAfter,
+            ),
+          ),
+        );
+      },
+      transitionBuilder: (context, animation, secondaryAnimation, child) {
+        final fade = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        final scale = Tween<double>(begin: 0.86, end: 1.0).animate(
+          CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutBack,
+            reverseCurve: Curves.easeInBack,
+          ),
+        );
+
+        return BackdropFilter(
+          filter: ImageFilter.blur(
+            sigmaX: 8 * fade.value,
+            sigmaY: 8 * fade.value,
+          ),
+          child: FadeTransition(
+            opacity: fade,
+            child: ScaleTransition(scale: scale, child: child),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  State<GlassFeedbackDialog> createState() => _GlassFeedbackDialogState();
+}
+
+class _GlassFeedbackDialogState extends State<GlassFeedbackDialog>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _circleBounce;
+  late final Animation<double> _pulseProgress;
+  late final Animation<double> _strokeProgress;
+  late final Animation<double> _shakeProgress;
+  Timer? _autoCloseTimer;
+  bool _sudahTutup = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    if (widget.isSuccess) {
+      HapticFeedback.mediumImpact();
+    } else {
+      HapticFeedback.heavyImpact();
+    }
+
+    _controller = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: widget.isSuccess ? 980 : 760),
+    );
+
+    _circleBounce = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 0.58, curve: Curves.elasticOut),
+    );
+
+    _pulseProgress = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.10, 0.92, curve: Curves.easeOutCubic),
+    );
+
+    _strokeProgress = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.28, 0.96, curve: Curves.easeOutCubic),
+    );
+
+    _shakeProgress = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.18, 0.92, curve: Curves.linear),
+    );
+
+    _controller.forward();
+
+    if (widget.autoCloseAfter != null) {
+      _autoCloseTimer = Timer(widget.autoCloseAfter!, _tutupDialog);
+    }
+  }
+
+  void _tutupDialog() {
+    if (_sudahTutup || !mounted) return;
+    _sudahTutup = true;
+    Navigator.of(context).maybePop();
+  }
+
+  @override
+  void dispose() {
+    _autoCloseTimer?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = isTemaGelap(context);
+    final accent = widget.isSuccess ? hijau : merah;
+
+    return Material(
+      type: MaterialType.transparency,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(28),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 360),
+            padding: const EdgeInsets.fromLTRB(24, 28, 24, 22),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(28),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: dark
+                    ? [
+                        const Color(0xFF281217).withValues(alpha: 0.92),
+                        const Color(0xFF14090C).withValues(alpha: 0.95),
+                      ]
+                    : [
+                        Colors.white.withValues(alpha: 0.95),
+                        const Color(0xFFFFF2F4).withValues(alpha: 0.94),
+                      ],
+              ),
+              border: Border.all(
+                color: accent.withValues(alpha: dark ? 0.48 : 0.36),
+                width: 1.35,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: accent.withValues(alpha: dark ? 0.30 : 0.20),
+                  blurRadius: 30,
+                  offset: const Offset(0, 14),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedBuilder(
+                  animation: _controller,
+                  builder: (context, _) {
+                    final shakeT = _shakeProgress.value;
+                    final shakeX = widget.isSuccess
+                        ? 0.0
+                        : math.sin(shakeT * math.pi * 6) *
+                            (1.0 - shakeT) *
+                            11.0;
+
+                    final bounceScale = widget.isSuccess
+                        ? (0.45 + 0.55 * _circleBounce.value).clamp(0.45, 1.2)
+                        : (0.78 + 0.22 * _circleBounce.value).clamp(0.78, 1.1);
+
+                    return SizedBox(
+                      width: 112,
+                      height: 112,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          if (widget.isSuccess)
+                            CustomPaint(
+                              size: const Size(112, 112),
+                              painter: _ConcentricPulsePainter(
+                                progress: _pulseProgress.value,
+                                color: accent,
+                              ),
+                            ),
+                          Transform.translate(
+                            offset: Offset(shakeX, 0),
+                            child: Transform.scale(
+                              scale: bounceScale,
+                              child: Container(
+                                width: 78,
+                                height: 78,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: RadialGradient(
+                                    colors: [
+                                      accent.withValues(
+                                        alpha: dark ? 0.26 : 0.18,
+                                      ),
+                                      accent.withValues(
+                                        alpha: dark ? 0.10 : 0.07,
+                                      ),
+                                    ],
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: accent.withValues(alpha: 0.28),
+                                      blurRadius: 20,
+                                      spreadRadius: 1,
+                                    ),
+                                  ],
+                                ),
+                                child: CustomPaint(
+                                  painter: _GlassFeedbackIconPainter(
+                                    isSuccess: widget.isSuccess,
+                                    ringProgress: _controller.value,
+                                    strokeProgress: _strokeProgress.value,
+                                    color: accent,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  widget.title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: warnaTeksUtama(context),
+                    fontSize: 19,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  widget.message,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: warnaTeksSekunder(context),
+                    fontSize: 13.5,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 22),
+                SizedBox(
+                  width: double.infinity,
+                  child: GlassPrimaryButton(
+                    label: widget.buttonLabel,
+                    warna: accent,
+                    onPressed: _tutupDialog,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ConcentricPulsePainter extends CustomPainter {
+  final double progress;
+  final Color color;
+
+  const _ConcentricPulsePainter({
+    required this.progress,
+    required this.color,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (progress <= 0.0 || progress >= 1.0) return;
+
+    final center = Offset(size.width / 2, size.height / 2);
+    final maxR = size.width / 2;
+
+    // Cincin gelombang pertama
+    final r1 = lerpDouble(maxR * 0.62, maxR, progress)!;
+    final a1 = ((1.0 - progress) * 0.42).clamp(0.0, 1.0);
+    canvas.drawCircle(
+      center,
+      r1,
+      Paint()
+        ..color = color.withValues(alpha: a1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6 * (1.0 - progress * 0.5),
+    );
+
+    // Cincin gelombang kedua sedikit tertunda
+    final p2 = ((progress - 0.18) / 0.82).clamp(0.0, 1.0);
+    if (p2 > 0.0 && p2 < 1.0) {
+      final r2 = lerpDouble(maxR * 0.58, maxR * 0.94, p2)!;
+      final a2 = ((1.0 - p2) * 0.30).clamp(0.0, 1.0);
+      canvas.drawCircle(
+        center,
+        r2,
+        Paint()
+          ..color = color.withValues(alpha: a2)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0 * (1.0 - p2 * 0.5),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ConcentricPulsePainter oldDelegate) {
+    return oldDelegate.progress != progress || oldDelegate.color != color;
+  }
+}
+
+class _GlassFeedbackIconPainter extends CustomPainter {
+  final bool isSuccess;
+  final double ringProgress;
+  final double strokeProgress;
+  final Color color;
+
+  const _GlassFeedbackIconPainter({
+    required this.isSuccess,
+    required this.ringProgress,
+    required this.strokeProgress,
+    required this.color,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width * 0.43;
+
+    final circlePaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.0
+      ..strokeCap = StrokeCap.round;
+
+    final sweepT = (ringProgress / 0.45).clamp(0.0, 1.0);
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      2 * math.pi * sweepT,
+      false,
+      circlePaint,
+    );
+
+    if (strokeProgress <= 0.0) return;
+
+    final symbolPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    if (isSuccess) {
+      final fullCheck = Path()
+        ..moveTo(size.width * 0.28, size.height * 0.52)
+        ..lineTo(size.width * 0.44, size.height * 0.67)
+        ..lineTo(size.width * 0.73, size.height * 0.35);
+
+      for (final metric in fullCheck.computeMetrics()) {
+        final extracted = metric.extractPath(
+          0.0,
+          metric.length * strokeProgress.clamp(0.0, 1.0),
+        );
+        canvas.drawPath(extracted, symbolPaint);
+      }
+    } else {
+      final line1 = Path()
+        ..moveTo(size.width * 0.33, size.height * 0.33)
+        ..lineTo(size.width * 0.67, size.height * 0.67);
+      final line2 = Path()
+        ..moveTo(size.width * 0.67, size.height * 0.33)
+        ..lineTo(size.width * 0.33, size.height * 0.67);
+
+      final t1 = (strokeProgress / 0.5).clamp(0.0, 1.0);
+      for (final metric in line1.computeMetrics()) {
+        canvas.drawPath(
+          metric.extractPath(0.0, metric.length * t1),
+          symbolPaint,
+        );
+      }
+
+      if (strokeProgress > 0.5) {
+        final t2 = ((strokeProgress - 0.5) / 0.5).clamp(0.0, 1.0);
+        for (final metric in line2.computeMetrics()) {
+          canvas.drawPath(
+            metric.extractPath(0.0, metric.length * t2),
+            symbolPaint,
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _GlassFeedbackIconPainter oldDelegate) {
+    return oldDelegate.ringProgress != ringProgress ||
+        oldDelegate.strokeProgress != strokeProgress ||
+        oldDelegate.isSuccess != isSuccess ||
+        oldDelegate.color != color;
+  }
+}

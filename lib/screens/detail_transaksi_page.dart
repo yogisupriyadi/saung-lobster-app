@@ -1,9 +1,86 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../models/pasokan.dart';
-import '../models/pesanan_restoran.dart';
-import '../state/data_saung_lobster.dart';
-import '../widgets/komponen_ui.dart';
+import 'package:saunglobster/models/pasokan.dart';
+import 'package:saunglobster/models/pesanan_restoran.dart';
+import 'package:saunglobster/services/media_location_service.dart';
+import 'package:saunglobster/state/data_saung_lobster.dart';
+import 'package:saunglobster/widgets/komponen_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+String _normalisasiNomorWa(String? raw) {
+  if (raw == null) return '';
+  final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+  if (digits.isEmpty) return '';
+  if (digits.startsWith('0')) return '62${digits.substring(1)}';
+  if (digits.startsWith('8')) return '62$digits';
+  return digits;
+}
+
+Future<void> _bukaWhatsApp(
+  BuildContext context, {
+  String? noHp,
+  required String teks,
+}) async {
+  final nomor62 = _normalisasiNomorWa(noHp);
+  final encoded = Uri.encodeComponent(teks);
+  final urlStr = nomor62.isNotEmpty
+      ? 'https://wa.me/$nomor62?text=$encoded'
+      : 'https://wa.me/?text=$encoded';
+  final uri = Uri.parse(urlStr);
+
+  try {
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched && context.mounted) {
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: 'WhatsApp Tidak Tersedia',
+        message:
+            'Tidak dapat membuka WhatsApp. Nota dapat disalin manual menggunakan tombol Salin.',
+      );
+    }
+  } catch (e) {
+    if (context.mounted) {
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: 'Gagal Membuka WhatsApp',
+        message: 'Pastikan aplikasi WhatsApp atau browser terpasang. ($e)',
+      );
+    }
+  }
+}
+
+Future<void> _bukaGoogleMaps(
+  BuildContext context, {
+  required double lat,
+  required double lng,
+}) async {
+  final uri = Uri.parse(
+    'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng',
+  );
+  try {
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched && context.mounted) {
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: 'Google Maps Tidak Tersedia',
+        message: 'Tidak dapat membuka aplikasi Google Maps di perangkat ini.',
+      );
+    }
+  } catch (e) {
+    if (context.mounted) {
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: 'Gagal Membuka Peta',
+        message: 'Terjadi kendala saat membuka rute Google Maps. ($e)',
+      );
+    }
+  }
+}
 
 class DetailPasokanPage extends StatelessWidget {
   final Pasokan pasokan;
@@ -25,20 +102,24 @@ class DetailPasokanPage extends StatelessWidget {
       animation: DataSaungLobster.instance,
       builder: (context, _) {
         final data = DataSaungLobster.instance;
+        final livePasokan = data.pasokan.firstWhere(
+          (p) => p.docId == pasokan.docId,
+          orElse: () => pasokan,
+        );
         final teksUtama = warnaTeksUtama(context);
         final teksSekunder = warnaTeksSekunder(context);
-        final warnaStatus = pasokan.status == 'Diterima'
+        final warnaStatus = livePasokan.status == 'Diterima'
             ? hijau
-            : pasokan.status == 'Ditolak'
+            : livePasokan.status == 'Ditolak'
                 ? merah
                 : emas;
         final jarakKm = data.jarakDariGudang(
-          pasokan.latitude,
-          pasokan.longitude,
+          livePasokan.latitude,
+          livePasokan.longitude,
         );
         final menit = data.estimasiMenit(jarakKm);
-        final infoWadah = pasokan.siapkanWadah
-            ? (pasokan.jenisWadah ?? 'Disiapkan Mitra')
+        final infoWadah = livePasokan.siapkanWadah
+            ? (livePasokan.jenisWadah ?? 'Disiapkan Mitra')
             : 'Dibawa kurir gudang';
 
         return Scaffold(
@@ -50,41 +131,81 @@ class DetailPasokanPage extends StatelessWidget {
                 ListView(
                   padding: EdgeInsets.fromLTRB(18, headerH + 10, 18, 32),
                   children: [
-                    if (pasokan.fotoProdukUrl != null &&
-                        pasokan.fotoProdukUrl!.isNotEmpty) ...[
+                    if (livePasokan.fotoProdukUrl != null &&
+                        livePasokan.fotoProdukUrl!.isNotEmpty) ...[
                       GlassCard(
                         padding: EdgeInsets.zero,
                         borderRadius: 22,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(22),
-                          child: Image.network(
-                            pasokan.fotoProdukUrl!,
-                            height: 190,
-                            width: double.infinity,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => Container(
-                              height: 120,
-                              alignment: Alignment.center,
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(
-                                    Icons.broken_image_outlined,
-                                    color: teksSekunder,
-                                    size: 32,
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'Foto produk tidak dapat dimuat',
-                                    style: TextStyle(
+                        onTap: () => showFullscreenPhotoDialog(
+                          context,
+                          source: livePasokan.fotoProdukUrl!,
+                          title: 'Foto Panen #PSK-${livePasokan.id}',
+                        ),
+                        child: Stack(
+                          children: [
+                            AdaptivePhotoView(
+                              source: livePasokan.fotoProdukUrl,
+                              height: 190,
+                              width: double.infinity,
+                              fit: BoxFit.cover,
+                              borderRadius: BorderRadius.circular(22),
+                              errorWidget: Container(
+                                height: 120,
+                                alignment: Alignment.center,
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.broken_image_outlined,
                                       color: teksSekunder,
-                                      fontSize: 12,
+                                      size: 32,
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'Foto produk tidak dapat dimuat',
+                                      style: TextStyle(
+                                        color: teksSekunder,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
+                            Positioned(
+                              bottom: 10,
+                              right: 10,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  color: Colors.black.withValues(alpha: 0.58),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.zoom_in_rounded,
+                                      color: Colors.white,
+                                      size: 14,
+                                    ),
+                                    SizedBox(width: 4),
+                                    Text(
+                                      'Perbesar',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -111,16 +232,16 @@ class DetailPasokanPage extends StatelessWidget {
                                 children: [
                                   badgeStatus(
                                     context,
-                                    pasokan.status,
+                                    livePasokan.status,
                                     warnaStatus,
                                   ),
-                                  if (pasokan.status == 'Diterima')
+                                  if (livePasokan.status == 'Diterima')
                                     badgeStatus(
                                       context,
-                                      pasokan.danaDicairkan
+                                      livePasokan.danaDicairkan
                                           ? 'Dana Cair'
                                           : 'Belum Cair',
-                                      pasokan.danaDicairkan ? hijau : emas,
+                                      livePasokan.danaDicairkan ? hijau : emas,
                                     ),
                                 ],
                               ),
@@ -195,7 +316,7 @@ class DetailPasokanPage extends StatelessWidget {
                       ),
                     ),
 
-                    if (isAdmin && pasokan.status == 'Diterima') ...[
+                    if (isAdmin && livePasokan.status == 'Diterima') ...[
                       const SizedBox(height: 16),
                       GlassCard(
                         padding: const EdgeInsets.symmetric(
@@ -213,35 +334,310 @@ class DetailPasokanPage extends StatelessWidget {
                             ),
                           ),
                           subtitle: Text(
-                            pasokan.danaDicairkan
-                                ? 'Dana ${rupiah(pasokan.totalBayar)} sudah dicairkan via ${pasokan.metodePencairan}'
+                            livePasokan.danaDicairkan
+                                ? 'Dana ${rupiah(livePasokan.totalBayar)} sudah dicairkan via ${livePasokan.metodePencairan}'
                                 : 'Tandai aktif setelah dana dikirim ke mitra panen',
                             style: TextStyle(color: teksSekunder, fontSize: 12),
                           ),
-                          value: pasokan.danaDicairkan,
+                          value: livePasokan.danaDicairkan,
                           activeThumbColor: hijau,
-                          onChanged: (val) {
-                            data.cairkanDanaPetani(pasokan.id, val);
+                          onChanged: (val) async {
+                            final err = await data.cairkanDanaPetani(
+                              livePasokan,
+                              val,
+                            );
+                            if (!context.mounted) return;
+                            await GlassFeedbackDialog.show(
+                              context,
+                              isSuccess: err == null,
+                              title: err == null
+                                  ? (val
+                                      ? 'Dana Dicairkan'
+                                      : 'Status Pencairan Dibatalkan')
+                                  : 'Gagal Memperbarui',
+                              message: err ??
+                                  (val
+                                      ? 'Dana ${rupiah(livePasokan.totalBayar)} ditandai telah dicairkan.'
+                                      : 'Status pencairan dikembalikan ke Menunggu Cair.'),
+                            );
                           },
                         ),
                       ),
                     ],
 
+                    // KARTU BUKTI PENCAIRAN DANA (UPLOAD ADMIN / LIHAT & ZOOM PETANI)
+                    if (livePasokan.status == 'Diterima' ||
+                        (livePasokan.buktiCairUrl != null &&
+                            livePasokan.buktiCairUrl!.isNotEmpty)) ...[
+                      const SizedBox(height: 16),
+                      GlassCard(
+                        padding: const EdgeInsets.all(16),
+                        borderRadius: 22,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Bukti Pencairan Dana',
+                                  style: TextStyle(
+                                    color: teksUtama,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14.5,
+                                  ),
+                                ),
+                                badgeStatus(
+                                  context,
+                                  (livePasokan.buktiCairUrl != null &&
+                                          livePasokan.buktiCairUrl!.isNotEmpty)
+                                      ? 'Tersedia'
+                                      : 'Belum Ada',
+                                  (livePasokan.buktiCairUrl != null &&
+                                          livePasokan.buktiCairUrl!.isNotEmpty)
+                                      ? hijau
+                                      : emas,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            if (livePasokan.buktiCairUrl != null &&
+                                livePasokan.buktiCairUrl!.isNotEmpty) ...[
+                              GestureDetector(
+                                onTap: () => showFullscreenPhotoDialog(
+                                  context,
+                                  source: livePasokan.buktiCairUrl!,
+                                  title:
+                                      'Bukti Pencairan #PSK-${livePasokan.id}',
+                                ),
+                                child: Stack(
+                                  children: [
+                                    AdaptivePhotoView(
+                                      source: livePasokan.buktiCairUrl,
+                                      height: 165,
+                                      width: double.infinity,
+                                      fit: BoxFit.cover,
+                                      borderRadius: BorderRadius.circular(16),
+                                    ),
+                                    Positioned(
+                                      bottom: 8,
+                                      right: 8,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 9,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          color: Colors.black
+                                              .withValues(alpha: 0.60),
+                                        ),
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.zoom_in_rounded,
+                                              color: Colors.white,
+                                              size: 13,
+                                            ),
+                                            SizedBox(width: 4),
+                                            Text(
+                                              'Zoom',
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10.5,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ] else if (!isAdmin) ...[
+                              Text(
+                                'Bukti transfer pencairan dari Admin akan muncul di sini setelah dana dicairkan.',
+                                style: TextStyle(
+                                  color: teksSekunder,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                            if (isAdmin)
+                              GlassPrimaryButton(
+                                label: (livePasokan.buktiCairUrl != null &&
+                                        livePasokan.buktiCairUrl!.isNotEmpty)
+                                    ? 'Ganti Bukti Transfer Pencairan'
+                                    : 'Upload Bukti Transfer Pencairan',
+                                icon: Icons.upload_file_rounded,
+                                warna: hijau,
+                                onPressed: () async {
+                                  final hasil = await MediaLocationService
+                                      .instance
+                                      .pilihSumberFoto(
+                                    context,
+                                    sudahAdaFoto:
+                                        livePasokan.buktiCairUrl != null &&
+                                            livePasokan
+                                                .buktiCairUrl!.isNotEmpty,
+                                    judul: 'Upload Bukti Transfer Pencairan',
+                                  );
+                                  if (hasil == null || !context.mounted) return;
+                                  if (hasil.errorMessage != null) {
+                                    await GlassFeedbackDialog.show(
+                                      context,
+                                      isSuccess: false,
+                                      title: 'Gagal Memuat Foto',
+                                      message: hasil.errorMessage!,
+                                    );
+                                    return;
+                                  }
+
+                                  bool tandaiCair = false;
+                                  if (!hasil.hapusFoto &&
+                                      !livePasokan.danaDicairkan) {
+                                    tandaiCair = await showDialog<bool>(
+                                          context: context,
+                                          builder: (dlgCtx) => AlertDialog(
+                                            title: Text(
+                                              'Tandai Dana Cair?',
+                                              style: TextStyle(
+                                                color: warnaTeksUtama(dlgCtx),
+                                              ),
+                                            ),
+                                            content: Text(
+                                              'Sekaligus ubah status pencairan #PSK-${livePasokan.id} menjadi Sudah Dicairkan?',
+                                              style: TextStyle(
+                                                color:
+                                                    warnaTeksSekunder(dlgCtx),
+                                              ),
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(dlgCtx, false),
+                                                child: const Text('Upload Saja'),
+                                              ),
+                                              ElevatedButton(
+                                                style: ElevatedButton.styleFrom(
+                                                  backgroundColor: hijau,
+                                                  foregroundColor: Colors.white,
+                                                ),
+                                                onPressed: () =>
+                                                    Navigator.pop(dlgCtx, true),
+                                                child: const Text(
+                                                  'Ya, Tandai Cair',
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ) ??
+                                        false;
+                                  }
+
+                                  final err = await data.simpanBuktiCair(
+                                    livePasokan,
+                                    hasil.hapusFoto ? null : hasil.dataUri,
+                                    tandaiCair: tandaiCair,
+                                  );
+                                  if (!context.mounted) return;
+                                  await GlassFeedbackDialog.show(
+                                    context,
+                                    isSuccess: err == null,
+                                    title: err == null
+                                        ? (hasil.hapusFoto
+                                            ? 'Bukti Dihapus'
+                                            : 'Bukti Pencairan Tersimpan')
+                                        : 'Gagal Menyimpan Bukti',
+                                    message: err ??
+                                        (hasil.hapusFoto
+                                            ? 'Bukti pencairan dana telah dihapus.'
+                                            : 'Bukti transfer berhasil disimpan ke Firestore dan dapat dilihat oleh Mitra Panen.'),
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+
                     const SizedBox(height: 18),
+                    if (isAdmin) ...[
+                      GlassPrimaryButton(
+                        label: 'Buka Rute Google Maps',
+                        icon: Icons.directions_rounded,
+                        warna: const Color(0xFF3A86FF),
+                        onPressed: () => _bukaGoogleMaps(
+                          context,
+                          lat: livePasokan.latitude,
+                          lng: livePasokan.longitude,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     GlassPrimaryButton(
-                      label: 'Salin Nota untuk WhatsApp',
-                      icon: Icons.copy_rounded,
+                      label: 'Kirim via WhatsApp',
+                      icon: Icons.chat_rounded,
                       warna: hijau,
-                      onPressed: () {
-                        Clipboard.setData(
-                          ClipboardData(text: data.buatNotaPasokan(pasokan)),
-                        );
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Nota setoran disalin ke clipboard.'),
-                          ),
+                      onPressed: () async {
+                        String? noHpPetani;
+                        if (livePasokan.petaniUid != null &&
+                            livePasokan.petaniUid!.isNotEmpty) {
+                          try {
+                            final doc = await FirebaseFirestore.instance
+                                .collection('users')
+                                .doc(livePasokan.petaniUid)
+                                .get();
+                            noHpPetani = doc.data()?['noHp'] as String?;
+                          } catch (_) {}
+                        }
+                        if (!context.mounted) return;
+                        await _bukaWhatsApp(
+                          context,
+                          noHp: noHpPetani,
+                          teks: data.buatNotaPasokan(livePasokan),
                         );
                       },
+                    ),
+                    const SizedBox(height: 10),
+                    GlassCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      borderRadius: 18,
+                      onTap: () {
+                        Clipboard.setData(
+                          ClipboardData(
+                            text: data.buatNotaPasokan(livePasokan),
+                          ),
+                        );
+                        GlassFeedbackDialog.show(
+                          context,
+                          isSuccess: true,
+                          title: 'Nota Disalin',
+                          message:
+                              'Teks nota setoran #PSK-${livePasokan.id} telah disalin ke clipboard.',
+                        );
+                      },
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.copy_rounded, color: teksUtama, size: 18),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Salin Nota ke Clipboard',
+                            style: TextStyle(
+                              color: teksUtama,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -273,16 +669,20 @@ class DetailPesananPage extends StatelessWidget {
       animation: DataSaungLobster.instance,
       builder: (context, _) {
         final data = DataSaungLobster.instance;
+        final livePesanan = data.pesanan.firstWhere(
+          (o) => o.docId == pesanan.docId,
+          orElse: () => pesanan,
+        );
         final teksUtama = warnaTeksUtama(context);
         final teksSekunder = warnaTeksSekunder(context);
-        final warnaKirim = pesanan.statusKirim == 'Selesai'
+        final warnaKirim = livePesanan.statusKirim == 'Selesai'
             ? hijau
-            : pesanan.statusKirim == 'Dikirim'
+            : livePesanan.statusKirim == 'Dikirim'
                 ? const Color(0xFF3A86FF)
                 : emas;
         final jarakKm = data.jarakDariGudang(
-          pesanan.latitude,
-          pesanan.longitude,
+          livePesanan.latitude,
+          livePesanan.longitude,
         );
         final menit = data.estimasiMenit(jarakKm);
 
@@ -316,13 +716,13 @@ class DetailPesananPage extends StatelessWidget {
                                 children: [
                                   badgeStatus(
                                     context,
-                                    pesanan.statusKirim,
+                                    livePesanan.statusKirim,
                                     warnaKirim,
                                   ),
                                   badgeStatus(
                                     context,
-                                    pesanan.isLunas ? 'Lunas' : 'Tempo',
-                                    pesanan.isLunas ? hijau : merah,
+                                    livePesanan.isLunas ? 'Lunas' : 'Tempo',
+                                    livePesanan.isLunas ? hijau : merah,
                                   ),
                                 ],
                               ),
@@ -487,9 +887,22 @@ class DetailPesananPage extends StatelessWidget {
                                   ['Disortir', 'Dikirim', 'Selesai'].map((s) {
                                 return ChoiceChip(
                                   label: Text(s),
-                                  selected: pesanan.statusKirim == s,
-                                  onSelected: (_) {
-                                    data.ubahStatusKirim(pesanan.id, s);
+                                  selected: livePesanan.statusKirim == s,
+                                  onSelected: (_) async {
+                                    final err = await data.ubahStatusKirim(
+                                      livePesanan,
+                                      s,
+                                    );
+                                    if (!context.mounted) return;
+                                    await GlassFeedbackDialog.show(
+                                      context,
+                                      isSuccess: err == null,
+                                      title: err == null
+                                          ? 'Status Pengiriman Diperbarui'
+                                          : 'Gagal Memperbarui',
+                                      message: err ??
+                                          'Status order #ORD-${livePesanan.id} kini "$s".',
+                                    );
                                   },
                                 );
                               }).toList(),
@@ -509,39 +922,249 @@ class DetailPesananPage extends StatelessWidget {
                                 ),
                               ),
                               subtitle: Text(
-                                pesanan.isLunas
-                                    ? 'Sudah dibayar via ${pesanan.metodePembayaran}'
-                                    : 'Belum lunas (${pesanan.metodePembayaran})',
+                                livePesanan.isLunas
+                                    ? 'Sudah dibayar via ${livePesanan.metodePembayaran}'
+                                    : 'Belum lunas (${livePesanan.metodePembayaran})',
                                 style: TextStyle(
                                   color: teksSekunder,
                                   fontSize: 12,
                                 ),
                               ),
-                              value: pesanan.isLunas,
+                              value: livePesanan.isLunas,
                               activeThumbColor: hijau,
-                              onChanged: (val) {
-                                data.ubahStatusLunas(pesanan.id, val);
+                              onChanged: (val) async {
+                                final err = await data.ubahStatusLunas(
+                                  livePesanan,
+                                  val,
+                                );
+                                if (!context.mounted) return;
+                                await GlassFeedbackDialog.show(
+                                  context,
+                                  isSuccess: err == null,
+                                  title: err == null
+                                      ? (val
+                                          ? 'Pembayaran Lunas'
+                                          : 'Status Tempo')
+                                      : 'Gagal Memperbarui',
+                                  message: err ??
+                                      (val
+                                          ? 'Order #ORD-${livePesanan.id} ditandai LUNAS.'
+                                          : 'Order #ORD-${livePesanan.id} ditandai belum lunas / tempo.'),
+                                );
                               },
                             ),
                           ],
                         ),
                       ),
                     ],
+                    // KARTU BUKTI PEMBAYARAN (UPLOAD TRANSFER / QRIS + ZOOM FULLSCREEN)
+                    const SizedBox(height: 16),
+                    GlassCard(
+                      padding: const EdgeInsets.all(16),
+                      borderRadius: 22,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Bukti Pembayaran',
+                                style: TextStyle(
+                                  color: teksUtama,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                              badgeStatus(
+                                context,
+                                (livePesanan.buktiBayarUrl != null &&
+                                        livePesanan.buktiBayarUrl!.isNotEmpty)
+                                    ? 'Terunggah'
+                                    : 'Belum Ada',
+                                (livePesanan.buktiBayarUrl != null &&
+                                        livePesanan.buktiBayarUrl!.isNotEmpty)
+                                    ? hijau
+                                    : emas,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          if (livePesanan.buktiBayarUrl != null &&
+                              livePesanan.buktiBayarUrl!.isNotEmpty) ...[
+                            GestureDetector(
+                              onTap: () => showFullscreenPhotoDialog(
+                                context,
+                                source: livePesanan.buktiBayarUrl!,
+                                title:
+                                    'Bukti Pembayaran #ORD-${livePesanan.id}',
+                              ),
+                              child: Stack(
+                                children: [
+                                  AdaptivePhotoView(
+                                    source: livePesanan.buktiBayarUrl,
+                                    height: 165,
+                                    width: double.infinity,
+                                    fit: BoxFit.cover,
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  Positioned(
+                                    bottom: 8,
+                                    right: 8,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 9,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(12),
+                                        color:
+                                            Colors.black.withValues(alpha: 0.6),
+                                      ),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.zoom_in_rounded,
+                                            color: Colors.white,
+                                            size: 13,
+                                          ),
+                                          SizedBox(width: 4),
+                                          Text(
+                                            'Zoom',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 10.5,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ] else ...[
+                            Text(
+                              'Unggah tangkapan layar / foto bukti Transfer Bank atau QRIS untuk mempercepat verifikasi lunas.',
+                              style: TextStyle(
+                                color: teksSekunder,
+                                fontSize: 12,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          GlassPrimaryButton(
+                            label: (livePesanan.buktiBayarUrl != null &&
+                                    livePesanan.buktiBayarUrl!.isNotEmpty)
+                                ? 'Ganti Bukti Transfer / QRIS'
+                                : 'Upload Bukti Transfer / QRIS',
+                            icon: Icons.receipt_long_rounded,
+                            onPressed: () async {
+                              final hasil = await MediaLocationService.instance
+                                  .pilihSumberFoto(
+                                context,
+                                sudahAdaFoto:
+                                    livePesanan.buktiBayarUrl != null &&
+                                        livePesanan.buktiBayarUrl!.isNotEmpty,
+                                judul: 'Upload Bukti Transfer / QRIS',
+                              );
+                              if (hasil == null || !context.mounted) return;
+                              if (hasil.errorMessage != null) {
+                                await GlassFeedbackDialog.show(
+                                  context,
+                                  isSuccess: false,
+                                  title: 'Gagal Memuat Foto',
+                                  message: hasil.errorMessage!,
+                                );
+                                return;
+                              }
+
+                              final err = await data.simpanBuktiBayar(
+                                livePesanan,
+                                hasil.hapusFoto ? null : hasil.dataUri,
+                              );
+                              if (!context.mounted) return;
+                              await GlassFeedbackDialog.show(
+                                context,
+                                isSuccess: err == null,
+                                title: err == null
+                                    ? (hasil.hapusFoto
+                                        ? 'Bukti Dihapus'
+                                        : 'Bukti Pembayaran Terkirim')
+                                    : 'Gagal Menyimpan Bukti',
+                                message: err ??
+                                    (hasil.hapusFoto
+                                        ? 'Bukti pembayaran telah dihapus.'
+                                        : 'Bukti transfer/QRIS #ORD-${livePesanan.id} berhasil disimpan ke Firestore.'),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+
                     const SizedBox(height: 18),
+                    if (isAdmin) ...[
+                      GlassPrimaryButton(
+                        label: 'Buka Rute Google Maps',
+                        icon: Icons.directions_rounded,
+                        warna: const Color(0xFF3A86FF),
+                        onPressed: () => _bukaGoogleMaps(
+                          context,
+                          lat: livePesanan.latitude,
+                          lng: livePesanan.longitude,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     GlassPrimaryButton(
-                      label: 'Salin Invoice untuk WhatsApp',
-                      icon: Icons.copy_rounded,
-                      onPressed: () {
+                      label: 'Kirim via WhatsApp',
+                      icon: Icons.chat_rounded,
+                      warna: hijau,
+                      onPressed: () => _bukaWhatsApp(
+                        context,
+                        noHp: livePesanan.noHp,
+                        teks: data.buatNotaPesanan(livePesanan),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    GlassCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      borderRadius: 18,
+                      onTap: () {
                         Clipboard.setData(
-                          ClipboardData(text: data.buatNotaPesanan(pesanan)),
-                        );
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content:
-                                Text('Invoice disalin! Siap kirim via WhatsApp.'),
+                          ClipboardData(
+                            text: data.buatNotaPesanan(livePesanan),
                           ),
                         );
+                        GlassFeedbackDialog.show(
+                          context,
+                          isSuccess: true,
+                          title: 'Invoice Disalin',
+                          message:
+                              'Invoice #ORD-${livePesanan.id} berhasil disalin ke clipboard.',
+                        );
                       },
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.copy_rounded, color: teksUtama, size: 18),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Salin Invoice ke Clipboard',
+                            style: TextStyle(
+                              color: teksUtama,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
