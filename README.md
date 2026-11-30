@@ -48,9 +48,7 @@ Sistem dirancang dengan topologi **Hub-and-Spoke** serta isolasi hak akses tingk
 ---
 
 ## Video Demonstrasi & Showcase UI
-
-> *Tautan video demonstrasi dan tangkapan layar/GIF motionflow dapat ditambahkan pada bagian ini.*
-[![Tonton Video Demonstrasi SaungLobster]([https://img.youtube.com/vi/VIDEO_ID_ANDA/maxresdefault.jpg)](https://youtu.be/VIDEO_ID_ANDA](https://youtu.be/cc84HUuCtEk?si=LtXEZUUGDlbNBdOK))
+[![Tonton Video Demonstrasi SaungLobster](https://img.youtube.com/vi/cc84HUuCtEk/maxresdefault.jpg)](https://youtu.be/cc84HUuCtEk)
 - **Tema Visual:** *Crimson Liquid Glass UI* dengan dukungan penuh **Dark Mode** dan **Light Mode**.
 - **Keamanan Interaksi:** Kontrol geser `GlassSlideToConfirm` (*haptic feedback*) pada seluruh aksi kritikal (ACC Timbang, Cairkan Dana, Restock QR, Checkout, Tandai Lunas, Terima Barang, dan Hapus Akun).
 - **Performa Ringan:** *In-memory LRU cache* pada dekode Base64 (`AdaptivePhotoView`), `RepaintBoundary` pada daftar panjang, paginasi `.limit(20)`, *skeleton loading*, dan *offline banner* otomatis.
