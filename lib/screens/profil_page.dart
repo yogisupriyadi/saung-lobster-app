@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:saunglobster/models/akun_pengguna.dart';
 import 'package:saunglobster/services/firebase_service.dart';
 import 'package:saunglobster/services/media_location_service.dart';
+import 'package:saunglobster/services/notification_service.dart';
 import 'package:saunglobster/state/data_saung_lobster.dart';
 import 'package:saunglobster/widgets/komponen_ui.dart';
 
@@ -971,6 +972,86 @@ class _ProfilPenggunaPageState extends State<ProfilPenggunaPage> {
     }
   }
 
+  /// 5. MODAL UBAH PASSWORD LANGSUNG (IN-APP RE-AUTHENTICATION)
+  Future<void> _bukaModalUbahPassword(
+    BuildContext context,
+    AkunPengguna akun,
+  ) async {
+    final hasil = await showModalBottomSheet<
+        ({bool sukses, String judul, String pesan})?>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: warnaModalSheet(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => _UbahPasswordSheet(emailAkun: akun.email),
+    );
+
+    if (hasil != null && context.mounted) {
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: hasil.sukses,
+        title: hasil.judul,
+        message: hasil.pesan,
+      );
+    }
+  }
+
+  /// 6. MODAL HAPUS AKUN PERMANEN (KHUSUS PETANI & RESTORAN)
+  Future<void> _bukaModalHapusAkun(
+    BuildContext context,
+    AkunPengguna akun,
+  ) async {
+    if (akun.peran == 'Admin') return;
+
+    final rootNavigator = Navigator.of(context, rootNavigator: true);
+
+    final AuthResult? hasil = await showModalBottomSheet<AuthResult?>(
+      context: context,
+      isScrollControlled: true,
+      isDismissible: true,
+      backgroundColor: warnaModalSheet(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => _HapusAkunSheet(emailAkun: akun.email),
+    );
+
+    // Jika dibatalkan atau gagal, pastikan penahan AuthGate dilepas
+    if (hasil == null || !hasil.isSuccess) {
+      SaungFirebaseService.instance.sedangProsesAuth.value = false;
+      return;
+    }
+
+    // Pada titik ini `sedangProsesAuth.value == true` masih menahan DashboardPage
+    // agar tidak di-unmount sementara modal/dialog masih hidup (mencegah `_dependents.isEmpty`).
+    try {
+      // Beri jeda singkat agar animasi penutupan BottomSheet benar-benar selesai
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      if (context.mounted) {
+        await GlassFeedbackDialog.show(
+          context,
+          isSuccess: true,
+          title: hasil.title,
+          message: hasil.message,
+        );
+      }
+
+      // Tutup seluruh route/modal/overlay yang tersisa sebelum melepas AuthGate
+      NotificationService.instance.tutupBannerAktif();
+      rootNavigator.popUntil((route) => route.isFirst);
+
+      // Tunggu 1 frame & jeda pendek agar semua route & dependent selesai dilepas
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      DataSaungLobster.instance.setAkunAktif(null);
+    } finally {
+      SaungFirebaseService.instance.sedangProsesAuth.value = false;
+    }
+  }
+
   Color _warnaPeran(String peran) {
     if (peran == 'Petani') return hijau;
     if (peran == 'Restoran') return emas;
@@ -1325,7 +1406,7 @@ class _ProfilPenggunaPageState extends State<ProfilPenggunaPage> {
             ),
             const SizedBox(height: 12),
 
-            // Menu 4: Keamanan Akun (Kirim Link Ganti Password ke Email)
+            // Menu 4: Keamanan Akun (Ubah Password Langsung & Reset Email)
             GlassCard(
               padding: const EdgeInsets.all(16),
               borderRadius: 20,
@@ -1365,7 +1446,7 @@ class _ProfilPenggunaPageState extends State<ProfilPenggunaPage> {
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              'Tautan ganti password dikirim ke ${akun.email}',
+                              'Ubah password langsung atau reset via ${akun.email}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -1380,30 +1461,150 @@ class _ProfilPenggunaPageState extends State<ProfilPenggunaPage> {
                   ),
                   const SizedBox(height: 14),
                   GlassPrimaryButton(
-                    label: 'Kirim Link Ganti Password ke Email',
-                    icon: Icons.mark_email_read_outlined,
+                    label: 'Ubah Password',
+                    icon: Icons.key_rounded,
                     warna: emas,
-                    isLoading: _sedangKirimReset,
-                    onPressed: _sedangKirimReset
-                        ? null
-                        : () => _kirimLinkResetPassword(context, akun),
+                    onPressed: () => _bukaModalUbahPassword(context, akun),
+                  ),
+                  const SizedBox(height: 6),
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: _sedangKirimReset
+                          ? null
+                          : () => _kirimLinkResetPassword(context, akun),
+                      icon: _sedangKirimReset
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(
+                              Icons.mark_email_read_outlined,
+                              size: 15,
+                              color: teksSekunder,
+                            ),
+                      label: Text(
+                        'Lupa password lama? Kirim link reset ke email',
+                        style: TextStyle(
+                          color: teksSekunder,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
 
             GlassPrimaryButton(
               label: 'Keluar dari Akun',
               icon: Icons.logout_rounded,
               warna: merahTua,
               onPressed: () async {
-                await SaungFirebaseService.instance.signOut();
-                if (context.mounted) {
-                  Navigator.of(context).popUntil((route) => route.isFirst);
+                final rootNav = Navigator.of(context, rootNavigator: true);
+                SaungFirebaseService.instance.sedangProsesAuth.value = true;
+                try {
+                  NotificationService.instance.hentikanListener();
+                  rootNav.popUntil((route) => route.isFirst);
+                  await Future<void>.delayed(const Duration(milliseconds: 50));
+                  await SaungFirebaseService.instance.signOut();
+                } finally {
+                  SaungFirebaseService.instance.sedangProsesAuth.value = false;
                 }
               },
             ),
+
+            // =====================================================
+            // 5. ZONA BERBAHAYA — HAPUS AKUN PERMANEN (PETANI & RESTORAN)
+            // =====================================================
+            if (akun.peran != 'Admin') ...[
+              const SizedBox(height: 24),
+              judulBagian(context, 'Zona Berbahaya'),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  color: merah.withValues(
+                    alpha: isTemaGelap(context) ? 0.10 : 0.06,
+                  ),
+                  border: Border.all(
+                    color: merah.withValues(alpha: 0.36),
+                    width: 1.2,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            color: merah.withValues(alpha: 0.16),
+                            border: Border.all(
+                              color: merah.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.delete_forever_rounded,
+                            color: merah,
+                            size: 22,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Hapus Akun Permanen',
+                                style: TextStyle(
+                                  color: teksUtama,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Menghapus profil & akses login Anda secara permanen. Tidak dapat dibatalkan.',
+                                style: TextStyle(
+                                  color: teksSekunder,
+                                  fontSize: 11.8,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    OutlinedButton.icon(
+                      onPressed: () => _bukaModalHapusAkun(context, akun),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: merah,
+                        side: BorderSide(
+                          color: merah.withValues(alpha: 0.65),
+                          width: 1.3,
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 19),
+                      label: const Text(
+                        'Hapus Akun Permanen',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         );
       },
@@ -1422,6 +1623,572 @@ class _ProfilPenggunaPageState extends State<ProfilPenggunaPage> {
               height: MediaQuery.of(context).padding.top + kToolbarHeight,
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// =====================================================
+// MODAL STATEFUL: UBAH PASSWORD LANGSUNG (DISPOSE AMAN)
+// =====================================================
+class _UbahPasswordSheet extends StatefulWidget {
+  final String emailAkun;
+
+  const _UbahPasswordSheet({required this.emailAkun});
+
+  @override
+  State<_UbahPasswordSheet> createState() => _UbahPasswordSheetState();
+}
+
+class _UbahPasswordSheetState extends State<_UbahPasswordSheet> {
+  final _passLamaCtrl = TextEditingController();
+  final _passBaruCtrl = TextEditingController();
+  final _konfirmasiCtrl = TextEditingController();
+
+  bool _tampilLama = false;
+  bool _tampilBaru = false;
+  bool _tampilKonfirmasi = false;
+  bool _sedangProses = false;
+  bool _sedangKirimEmail = false;
+
+  @override
+  void dispose() {
+    _passLamaCtrl.dispose();
+    _passBaruCtrl.dispose();
+    _konfirmasiCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _simpanPasswordBaru() async {
+    final lama = _passLamaCtrl.text;
+    final baru = _passBaruCtrl.text;
+    final konfirmasi = _konfirmasiCtrl.text;
+
+    if (lama.isEmpty) {
+      if (!mounted) return;
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: 'Password Lama Kosong',
+        message: 'Masukkan password lama Anda terlebih dahulu.',
+      );
+      return;
+    }
+    if (baru.length < 6) {
+      if (!mounted) return;
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: 'Password Baru Terlalu Pendek',
+        message: 'Password baru minimal terdiri dari 6 karakter.',
+      );
+      return;
+    }
+    if (baru == lama) {
+      if (!mounted) return;
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: 'Password Tidak Berubah',
+        message: 'Password baru tidak boleh sama dengan password lama.',
+      );
+      return;
+    }
+    if (baru != konfirmasi) {
+      if (!mounted) return;
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: 'Konfirmasi Tidak Cocok',
+        message: 'Password baru dan konfirmasi password harus sama persis.',
+      );
+      return;
+    }
+
+    setState(() => _sedangProses = true);
+    final res = await SaungFirebaseService.instance.ubahPasswordLangsung(
+      passwordLama: lama,
+      passwordBaru: baru,
+    );
+    if (!mounted) return;
+    setState(() => _sedangProses = false);
+
+    if (res.isSuccess) {
+      Navigator.of(context).pop(
+        (sukses: true, judul: res.title, pesan: res.message),
+      );
+    } else {
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: res.title,
+        message: res.message,
+      );
+    }
+  }
+
+  Future<void> _kirimResetEmail() async {
+    if (_sedangProses || _sedangKirimEmail) return;
+    setState(() => _sedangKirimEmail = true);
+    final res = await SaungFirebaseService.instance
+        .sendPasswordResetEmail(widget.emailAkun);
+    if (!mounted) return;
+    setState(() => _sedangKirimEmail = false);
+    await GlassFeedbackDialog.show(
+      context,
+      isSuccess: res.isSuccess,
+      title: res.title,
+      message: res.message,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final teksUtama = warnaTeksUtama(context);
+    final teksSekunder = warnaTeksSekunder(context);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        16,
+        20,
+        MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: teksSekunder.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    color: emas.withValues(alpha: 0.16),
+                    border: Border.all(
+                      color: emas.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.key_rounded,
+                    color: emas,
+                    size: 21,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Ubah Password',
+                        style: TextStyle(
+                          color: teksUtama,
+                          fontSize: 18.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Masukkan password lama untuk verifikasi keamanan akun.',
+                        style: TextStyle(
+                          color: teksSekunder,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+
+            // 1. Password Lama
+            TextField(
+              controller: _passLamaCtrl,
+              enabled: !_sedangProses,
+              obscureText: !_tampilLama,
+              style: TextStyle(color: teksUtama),
+              decoration: glassInputDecoration(
+                context,
+                label: 'Password Lama',
+                icon: Icons.lock_outline_rounded,
+              ).copyWith(
+                suffixIcon: IconButton(
+                  tooltip:
+                      _tampilLama ? 'Sembunyikan password' : 'Tampilkan password',
+                  icon: Icon(
+                    _tampilLama
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                    color: teksSekunder,
+                    size: 20,
+                  ),
+                  onPressed: () => setState(() => _tampilLama = !_tampilLama),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // 2. Password Baru
+            TextField(
+              controller: _passBaruCtrl,
+              enabled: !_sedangProses,
+              obscureText: !_tampilBaru,
+              style: TextStyle(color: teksUtama),
+              decoration: glassInputDecoration(
+                context,
+                label: 'Password Baru',
+                hint: 'Minimal 6 karakter',
+                icon: Icons.lock_reset_rounded,
+              ).copyWith(
+                suffixIcon: IconButton(
+                  tooltip:
+                      _tampilBaru ? 'Sembunyikan password' : 'Tampilkan password',
+                  icon: Icon(
+                    _tampilBaru
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                    color: teksSekunder,
+                    size: 20,
+                  ),
+                  onPressed: () => setState(() => _tampilBaru = !_tampilBaru),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // 3. Konfirmasi Password Baru
+            TextField(
+              controller: _konfirmasiCtrl,
+              enabled: !_sedangProses,
+              obscureText: !_tampilKonfirmasi,
+              style: TextStyle(color: teksUtama),
+              decoration: glassInputDecoration(
+                context,
+                label: 'Konfirmasi Password Baru',
+                hint: 'Ulangi password baru',
+                icon: Icons.verified_user_outlined,
+              ).copyWith(
+                suffixIcon: IconButton(
+                  tooltip: _tampilKonfirmasi
+                      ? 'Sembunyikan password'
+                      : 'Tampilkan password',
+                  icon: Icon(
+                    _tampilKonfirmasi
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                    color: teksSekunder,
+                    size: 20,
+                  ),
+                  onPressed: () =>
+                      setState(() => _tampilKonfirmasi = !_tampilKonfirmasi),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+
+            GlassPrimaryButton(
+              label: 'Simpan Password Baru',
+              icon: Icons.check_circle_outline_rounded,
+              warna: emas,
+              isLoading: _sedangProses,
+              onPressed: _sedangProses ? null : _simpanPasswordBaru,
+            ),
+            const SizedBox(height: 10),
+
+            Center(
+              child: TextButton.icon(
+                onPressed:
+                    _sedangProses || _sedangKirimEmail ? null : _kirimResetEmail,
+                icon: _sedangKirimEmail
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        Icons.mark_email_read_outlined,
+                        size: 15,
+                        color: teksSekunder,
+                      ),
+                label: Text(
+                  'Lupa password lama? Kirim link reset ke email',
+                  style: TextStyle(
+                    color: teksSekunder,
+                    fontSize: 12,
+                    decoration: TextDecoration.underline,
+                    decorationColor: teksSekunder.withValues(alpha: 0.6),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// =====================================================
+// MODAL STATEFUL: HAPUS AKUN PERMANEN (DISPOSE & TRANSISI AMAN)
+// =====================================================
+class _HapusAkunSheet extends StatefulWidget {
+  final String emailAkun;
+
+  const _HapusAkunSheet({required this.emailAkun});
+
+  @override
+  State<_HapusAkunSheet> createState() => _HapusAkunSheetState();
+}
+
+class _HapusAkunSheetState extends State<_HapusAkunSheet> {
+  final _passwordCtrl = TextEditingController();
+  bool _tampilPassword = false;
+  bool _sedangHapus = false;
+
+  @override
+  void dispose() {
+    _passwordCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _prosesHapusAkun() async {
+    final pass = _passwordCtrl.text;
+    if (pass.trim().isEmpty || _sedangHapus) return;
+
+    setState(() => _sedangHapus = true);
+
+    // 1. Tahan AuthGate agar DashboardPage tidak dibongkar saat delete() berjalan
+    SaungFirebaseService.instance.sedangProsesAuth.value = true;
+    NotificationService.instance.tutupBannerAktif();
+
+    final res = await SaungFirebaseService.instance.hapusAkunPermanen(
+      passwordKonfirmasi: pass,
+      kelolaTransisiAuth: false,
+    );
+
+    if (!res.isSuccess) {
+      // Lepas penahan karena user tetap di halaman Profil
+      SaungFirebaseService.instance.sedangProsesAuth.value = false;
+      if (!mounted) return;
+      setState(() => _sedangHapus = false);
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: res.title,
+        message: res.message,
+      );
+      return;
+    }
+
+    // 2. Tutup BottomSheet ini terlebih dahulu sambil mengembalikan hasil sukses.
+    // `sedangProsesAuth.value` tetap `true` hingga dialog sukses & popUntil selesai.
+    if (mounted) {
+      Navigator.of(context).pop(res);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final teksUtama = warnaTeksUtama(context);
+    final teksSekunder = warnaTeksSekunder(context);
+    final siapHapus = _passwordCtrl.text.trim().isNotEmpty && !_sedangHapus;
+
+    return PopScope(
+      canPop: !_sedangHapus,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          MediaQuery.of(context).viewInsets.bottom + 24,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: teksSekunder.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      color: merah.withValues(alpha: 0.16),
+                      border: Border.all(
+                        color: merah.withValues(alpha: 0.48),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.warning_amber_rounded,
+                      color: merah,
+                      size: 24,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Hapus Akun Permanen',
+                          style: TextStyle(
+                            color: teksUtama,
+                            fontSize: 18.5,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        const Text(
+                          'Tindakan ini tidak dapat dibatalkan.',
+                          style: TextStyle(
+                            color: merah,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  color: merah.withValues(alpha: 0.10),
+                  border: Border.all(
+                    color: merah.withValues(alpha: 0.38),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Perhatian Sebelum Melanjutkan:',
+                      style: TextStyle(
+                        color: teksUtama,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '• Akun login (${widget.emailAkun}) dan data profil Anda akan dihapus permanen dari sistem SaungLobster.\n'
+                      '• Anda tidak dapat memulihkan akun ini setelah dihapus.\n'
+                      '• Catatan transaksi historis tetap diarsipkan untuk keakuratan pembukuan.',
+                      style: TextStyle(
+                        color: teksSekunder,
+                        fontSize: 12,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              TextField(
+                controller: _passwordCtrl,
+                enabled: !_sedangHapus,
+                obscureText: !_tampilPassword,
+                onChanged: (_) => setState(() {}),
+                style: TextStyle(color: teksUtama),
+                decoration: glassInputDecoration(
+                  context,
+                  label: 'Password Konfirmasi',
+                  hint: 'Masukkan password akun Anda',
+                  icon: Icons.lock_outline_rounded,
+                ).copyWith(
+                  suffixIcon: IconButton(
+                    tooltip: _tampilPassword
+                        ? 'Sembunyikan password'
+                        : 'Tampilkan password',
+                    icon: Icon(
+                      _tampilPassword
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      color: teksSekunder,
+                      size: 20,
+                    ),
+                    onPressed: () =>
+                        setState(() => _tampilPassword = !_tampilPassword),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              if (!siapHapus && !_sedangHapus)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Isi password konfirmasi di atas untuk mengaktifkan tombol geser.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: teksSekunder,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ),
+
+              const SizedBox(height: 6),
+              IgnorePointer(
+                ignoring: !siapHapus,
+                child: AnimatedOpacity(
+                  opacity: siapHapus || _sedangHapus ? 1.0 : 0.42,
+                  duration: const Duration(milliseconds: 220),
+                  child: GlassSlideToConfirm(
+                    label: 'Geser untuk Hapus Akun',
+                    accentColor: merah,
+                    isLoading: _sedangHapus,
+                    onConfirmed: _prosesHapusAkun,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed:
+                    _sedangHapus ? null : () => Navigator.of(context).pop(),
+                child: Text(
+                  'Batal',
+                  style: TextStyle(
+                    color: teksSekunder,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
@@ -157,13 +158,18 @@ class TopHeaderFade extends StatelessWidget {
   }
 }
 
-/// Kartu Liquid Glass adaptif untuk Mode Gelap dan Mode Terang
+/// Kartu Liquid Glass adaptif untuk Mode Gelap dan Mode Terang.
+/// Secara default menggunakan permukaan kaca ringan + gradient + subtle border
+/// yang dibungkus `RepaintBoundary` agar scroll `ListView`/`GridView` tetap
+/// mulus 60fps di perangkat kelas menengah. Set `enableBlur: true` hanya untuk
+/// elemen melayang/khusus yang memang membutuhkan `BackdropFilter`.
 class GlassCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
   final EdgeInsetsGeometry? margin;
   final double borderRadius;
   final double blur;
+  final bool enableBlur;
   final Color? tintColor;
   final VoidCallback? onTap;
 
@@ -174,6 +180,7 @@ class GlassCard extends StatelessWidget {
     this.margin,
     this.borderRadius = 22,
     this.blur = 16,
+    this.enableBlur = false,
     this.tintColor,
     this.onTap,
   });
@@ -190,57 +197,72 @@ class GlassCard extends StatelessWidget {
     if (tintColor != null) {
       gradColors = dark
           ? [
-              tintColor!.withValues(alpha: 0.34),
-              tintColor!.withValues(alpha: 0.14),
+              tintColor!.withValues(alpha: enableBlur ? 0.34 : 0.42),
+              Color.lerp(tintColor!, const Color(0xFF190A0F), 0.55)!
+                  .withValues(alpha: enableBlur ? 0.16 : 0.52),
             ]
           : [
-              tintColor!.withValues(alpha: 0.88),
-              Color.lerp(tintColor!, merahTua, 0.35)!.withValues(alpha: 0.82),
+              tintColor!.withValues(alpha: 0.90),
+              Color.lerp(tintColor!, merahTua, 0.35)!.withValues(alpha: 0.85),
             ];
       borderColor = Colors.white.withValues(alpha: dark ? 0.24 : 0.45);
-      shadowColor = tintColor!.withValues(alpha: dark ? 0.25 : 0.22);
+      shadowColor = tintColor!.withValues(alpha: dark ? 0.22 : 0.20);
     } else if (dark) {
-      gradColors = [
-        Colors.white.withValues(alpha: 0.12),
-        Colors.white.withValues(alpha: 0.04),
-      ];
-      borderColor = Colors.white.withValues(alpha: 0.18);
-      shadowColor = Colors.black.withValues(alpha: 0.28);
+      gradColors = enableBlur
+          ? [
+              Colors.white.withValues(alpha: 0.12),
+              Colors.white.withValues(alpha: 0.04),
+            ]
+          : [
+              const Color(0xFF28161C).withValues(alpha: 0.78),
+              const Color(0xFF180C10).withValues(alpha: 0.72),
+            ];
+      borderColor = Colors.white.withValues(alpha: 0.17);
+      shadowColor = Colors.black.withValues(alpha: 0.24);
     } else {
-      gradColors = [
-        Colors.white.withValues(alpha: 0.86),
-        Colors.white.withValues(alpha: 0.62),
-      ];
+      gradColors = enableBlur
+          ? [
+              Colors.white.withValues(alpha: 0.86),
+              Colors.white.withValues(alpha: 0.62),
+            ]
+          : [
+              Colors.white.withValues(alpha: 0.92),
+              const Color(0xFFFFF5F6).withValues(alpha: 0.84),
+            ];
       borderColor = Colors.white.withValues(alpha: 0.95);
       shadowColor = merah.withValues(alpha: 0.08);
     }
 
-    Widget panel = ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            borderRadius: radius,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: gradColors,
-            ),
-            border: Border.all(color: borderColor, width: 1.05),
-            boxShadow: [
-              BoxShadow(
-                color: shadowColor,
-                blurRadius: 18,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: child,
+    final Widget surface = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: gradColors,
         ),
+        border: Border.all(color: borderColor, width: 1.05),
+        boxShadow: [
+          BoxShadow(
+            color: shadowColor,
+            blurRadius: enableBlur ? 18 : 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
+      child: child,
     );
+
+    Widget panel = enableBlur
+        ? ClipRRect(
+            borderRadius: radius,
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+              child: surface,
+            ),
+          )
+        : surface;
 
     if (onTap != null) {
       panel = Material(
@@ -254,6 +276,8 @@ class GlassCard extends StatelessWidget {
         ),
       );
     }
+
+    panel = RepaintBoundary(child: panel);
 
     if (margin != null) {
       return Padding(padding: margin!, child: panel);
@@ -1524,11 +1548,13 @@ class _GlassSlideToConfirmState extends State<GlassSlideToConfirm>
 
   @override
   void dispose() {
+    _resetController.stop();
     _resetController.dispose();
     super.dispose();
   }
 
   void _pantulKembali() {
+    if (!mounted) return;
     _resetAnim = Tween<double>(begin: _fraction, end: 0.0).animate(
       CurvedAnimation(parent: _resetController, curve: Curves.elasticOut),
     );
@@ -1536,6 +1562,7 @@ class _GlassSlideToConfirmState extends State<GlassSlideToConfirm>
   }
 
   Future<void> _picuKonfirmasi() async {
+    if (!mounted || _sedangMemproses) return;
     HapticFeedback.heavyImpact();
     setState(() {
       _fraction = 1.0;
@@ -1990,14 +2017,25 @@ class GlassErrorStateCard extends StatelessWidget {
 }
 
 /// Widget foto adaptif yang mendukung Data URI Base64 (`data:image/...;base64,...`)
-/// maupun URL jaringan (`http`/`https`) secara aman tanpa error.
+/// maupun URL jaringan (`http`/`https`) secara aman dengan in-memory LRU cache
+/// (maks 40 entri) dan downsampling `cacheWidth` agar hemat RAM & mulus saat scroll.
 class AdaptivePhotoView extends StatelessWidget {
+  static const int _maxCacheEntries = 40;
+  static final LinkedHashMap<String, Uint8List> _base64LruCache =
+      LinkedHashMap<String, Uint8List>();
+
   final String? source;
   final double? width;
   final double? height;
   final BoxFit fit;
   final BorderRadius? borderRadius;
   final Widget? errorWidget;
+
+  /// Set `true` hanya saat tampilan zoom fullscreen agar resolusi penuh dipertahankan.
+  final bool fullResolution;
+
+  /// Override opsional untuk `Image.memory` / `Image.network` `cacheWidth`.
+  final int? cacheWidth;
 
   const AdaptivePhotoView({
     super.key,
@@ -2007,16 +2045,54 @@ class AdaptivePhotoView extends StatelessWidget {
     this.fit = BoxFit.cover,
     this.borderRadius,
     this.errorWidget,
+    this.fullResolution = false,
+    this.cacheWidth,
   });
 
-  Uint8List? _decodeBase64(String raw) {
+  /// Menghapus seluruh cache gambar Base64 di memori (misal saat diperlukan tes/cleanup).
+  static void clearCache() => _base64LruCache.clear();
+
+  static String _buildCacheKey(String raw) {
+    final len = raw.length;
+    final head = raw.substring(0, math.min(48, len));
+    final tail = raw.substring(math.max(0, len - 32));
+    return '$len:${raw.hashCode}:$head:$tail';
+  }
+
+  static Uint8List? _decodeBase64Cached(String raw) {
+    final key = _buildCacheKey(raw);
+    final cached = _base64LruCache.remove(key);
+    if (cached != null) {
+      // Refresh posisi ke paling baru (Most Recently Used)
+      _base64LruCache[key] = cached;
+      return cached;
+    }
+
     try {
       final commaIndex = raw.indexOf(',');
       final payload = commaIndex >= 0 ? raw.substring(commaIndex + 1) : raw;
-      return base64Decode(payload.trim());
+      final bytes = base64Decode(payload.trim());
+      if (bytes.isEmpty) return null;
+
+      if (_base64LruCache.length >= _maxCacheEntries) {
+        _base64LruCache.remove(_base64LruCache.keys.first);
+      }
+      _base64LruCache[key] = bytes;
+      return bytes;
     } catch (_) {
       return null;
     }
+  }
+
+  int? _resolveCacheWidth(BuildContext context) {
+    if (fullResolution) return null;
+    if (cacheWidth != null) return cacheWidth;
+    if (width != null && width!.isFinite && width! > 0) {
+      final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+      return (width! * dpr).round().clamp(120, 480);
+    }
+    // Default hemat RAM untuk thumbnail kartu lebar penuh (`double.infinity`)
+    return 400;
   }
 
   Widget _defaultFallback(BuildContext context) {
@@ -2037,12 +2113,13 @@ class AdaptivePhotoView extends StatelessWidget {
   Widget build(BuildContext context) {
     final trimmed = source?.trim() ?? '';
     final fallback = errorWidget ?? _defaultFallback(context);
+    final resolvedCacheWidth = _resolveCacheWidth(context);
 
     Widget content;
     if (trimmed.isEmpty) {
       content = fallback;
     } else if (trimmed.startsWith('data:image')) {
-      final bytes = _decodeBase64(trimmed);
+      final bytes = _decodeBase64Cached(trimmed);
       if (bytes == null || bytes.isEmpty) {
         content = fallback;
       } else {
@@ -2051,7 +2128,10 @@ class AdaptivePhotoView extends StatelessWidget {
           width: width,
           height: height,
           fit: fit,
+          cacheWidth: resolvedCacheWidth,
           gaplessPlayback: true,
+          filterQuality:
+              fullResolution ? FilterQuality.medium : FilterQuality.low,
           errorBuilder: (_, _, _) => fallback,
         );
       }
@@ -2062,6 +2142,8 @@ class AdaptivePhotoView extends StatelessWidget {
         width: width,
         height: height,
         fit: fit,
+        cacheWidth: resolvedCacheWidth,
+        gaplessPlayback: true,
         errorBuilder: (_, _, _) => fallback,
         loadingBuilder: (context, child, loadingProgress) {
           if (loadingProgress == null) return child;
@@ -2120,6 +2202,7 @@ Future<void> showFullscreenPhotoDialog(
                       child: AdaptivePhotoView(
                         source: source,
                         fit: BoxFit.contain,
+                        fullResolution: true,
                         borderRadius: BorderRadius.circular(18),
                       ),
                     ),
