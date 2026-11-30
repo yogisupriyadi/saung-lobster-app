@@ -42,7 +42,6 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
 
-      // Pendaftaran akun baru (Petani/Restoran, atau bootstrap pertama Admin)
       allow create: if isSignedIn() &&
           request.auth.uid == uid &&
           (
@@ -53,7 +52,6 @@ service cloud.firestore {
             )
           );
 
-      // User hanya boleh ubah profilnya sendiri (tidak boleh mengubah peran/status aktif/verifikasi)
       allow update: if isAdmin() || (
         isSignedIn() &&
         request.auth.uid == uid &&
@@ -80,7 +78,6 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow create, delete: if isAdmin();
 
-      // Admin bebas ubah; Restoran hanya boleh update stok (>= 0) saat transaksi checkout/batal
       allow update: if isAdmin() || (
         isRestoran() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stok', 'updatedAt']) &&
@@ -90,7 +87,6 @@ service cloud.firestore {
 
     // =====================================================
     // 4. KOLEKSI `intake_sessions/{sessionId}`
-    //    ISOLASI TOTAL: Restoran DILARANG membaca sesi penerimaan panen!
     // =====================================================
     match /intake_sessions/{sessionId} {
       allow read: if isAdmin() || isPetani();
@@ -99,7 +95,6 @@ service cloud.firestore {
 
     // =====================================================
     // 5. KOLEKSI `supplies/{supplyId}`
-    //    ISOLASI TOTAL: Restoran DILARANG membaca data pasokan petani!
     // =====================================================
     match /supplies/{supplyId} {
       allow read: if isAdmin() || (
@@ -128,7 +123,6 @@ service cloud.firestore {
 
     // =====================================================
     // 6. KOLEKSI `orders/{orderId}`
-    //    ISOLASI TOTAL: Petani DILARANG membaca data pesanan restoran!
     // =====================================================
     match /orders/{orderId} {
       allow read: if isAdmin() || (
@@ -145,7 +139,16 @@ service cloud.firestore {
         resource.data.restoranUid == request.auth.uid &&
         (
           resource.data.statusKirim == 'Disortir' ||
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['buktiBayarUrl', 'updatedAt'])
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'buktiBayarUrl',
+            'statusKirim',
+            'konfirmasiTerimaAt',
+            'beratMatiKg',
+            'catatanDoa',
+            'fotoDoaUrl',
+            'statusKlaimDoa',
+            'updatedAt'
+          ])
         )
       );
 
@@ -172,6 +175,55 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']);
 
       allow delete: if isAdmin();
+    }
+
+    // =====================================================
+    // 8. KOLEKSI `chat_rooms/{roomId}` & `messages/{msgId}`
+    //    ISOLASI HUB-AND-SPOKE: Petani <-> Admin & Restoran <-> Admin
+    // =====================================================
+    match /chat_rooms/{roomId} {
+      allow read: if isAdmin() || (
+        isActiveUser() && (
+          roomId == 'room_' + request.auth.uid ||
+          roomId == request.auth.uid ||
+          resource.data.partnerUid == request.auth.uid
+        )
+      );
+
+      allow create: if isAdmin() || (
+        isActiveUser() && (
+          roomId == 'room_' + request.auth.uid ||
+          roomId == request.auth.uid ||
+          request.resource.data.partnerUid == request.auth.uid
+        )
+      );
+
+      allow update: if isAdmin() || (
+        isActiveUser() && (
+          roomId == 'room_' + request.auth.uid ||
+          roomId == request.auth.uid ||
+          resource.data.partnerUid == request.auth.uid
+        )
+      );
+
+      allow delete: if isAdmin();
+
+      match /messages/{msgId} {
+        allow read, create, update: if isAdmin() || (
+          isActiveUser() && (
+            roomId == 'room_' + request.auth.uid ||
+            roomId == request.auth.uid
+          )
+        );
+        allow delete: if isAdmin();
+      }
+    }
+
+    // =====================================================
+    // 9. KOLEKSI `stock_batches/{batchId}` (POS TIMBANG & QR)
+    // =====================================================
+    match /stock_batches/{batchId} {
+      allow read, write: if isAdmin();
     }
   }
 }

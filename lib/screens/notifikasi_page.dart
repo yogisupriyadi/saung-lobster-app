@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:saunglobster/screens/chat_pages.dart';
 import 'package:saunglobster/services/notification_service.dart';
 import 'package:saunglobster/state/data_saung_lobster.dart';
 import 'package:saunglobster/widgets/komponen_ui.dart';
@@ -19,6 +20,8 @@ class NotifikasiPage extends StatelessWidget {
         return Icons.local_shipping_rounded;
       case 'dana':
         return Icons.payments_rounded;
+      case 'chat':
+        return Icons.forum_rounded;
       default:
         return Icons.notifications_rounded;
     }
@@ -33,6 +36,8 @@ class NotifikasiPage extends StatelessWidget {
         return emas;
       case 'order':
         return const Color(0xFF3A86FF);
+      case 'chat':
+        return const Color(0xFF9B5DE5);
       default:
         return merah;
     }
@@ -167,6 +172,30 @@ class NotifikasiPage extends StatelessWidget {
                     onTap: () {
                       if (isUnread && uid.isNotEmpty) {
                         NotificationService.instance.tandaiDibaca(item.id, uid);
+                      }
+                      if (item.tipe == 'chat') {
+                        final akun = DataSaungLobster.instance.akunAktif;
+                        if (akun == null) return;
+                        if (akun.peran == 'Admin') {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const DaftarChatAdminPage(),
+                            ),
+                          );
+                        } else {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => RuangChatPage(
+                                partnerUid: akun.id,
+                                partnerName: akun.nama,
+                                partnerRole: akun.peran,
+                                partnerPhotoUrl: akun.photoUrl,
+                              ),
+                            ),
+                          );
+                        }
                       }
                     },
                     child: Row(
@@ -306,6 +335,35 @@ class NotifikasiPage extends StatelessWidget {
                       judulBagian(context, 'Sudah Dibaca'),
                       ...sudahDibaca.map((n) => bangunKartu(n, false)),
                     ],
+                    ValueListenableBuilder<bool>(
+                      valueListenable:
+                          NotificationService.instance.adaNotifLainnya,
+                      builder: (context, hasMore, _) {
+                        if (!hasMore) return const SizedBox.shrink();
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 10, bottom: 8),
+                          child: OutlinedButton.icon(
+                            onPressed: NotificationService
+                                .instance.muatLebihBanyakNotifikasi,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: merah,
+                              side: BorderSide(
+                                color: merah.withValues(alpha: 0.5),
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                            ),
+                            icon: const Icon(Icons.expand_more_rounded),
+                            label: const Text(
+                              'Muat Lebih Banyak',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   ],
                 );
               },

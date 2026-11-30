@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -55,7 +57,9 @@ class SaungLobsterApp extends StatelessWidget {
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-                child: child ?? const SizedBox.shrink(),
+                child: _ConnectivityBannerWrapper(
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
             );
           },
@@ -175,6 +179,116 @@ class SaungLobsterApp extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Wrapper global yang memantau status jaringan dan menampilkan banner offline ramping
+class _ConnectivityBannerWrapper extends StatefulWidget {
+  final Widget child;
+
+  const _ConnectivityBannerWrapper({required this.child});
+
+  @override
+  State<_ConnectivityBannerWrapper> createState() =>
+      _ConnectivityBannerWrapperState();
+}
+
+class _ConnectivityBannerWrapperState
+    extends State<_ConnectivityBannerWrapper> {
+  StreamSubscription<List<ConnectivityResult>>? _connSub;
+  bool _isOffline = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initConnectivity();
+  }
+
+  Future<void> _initConnectivity() async {
+    try {
+      final connectivity = Connectivity();
+      final initial = await connectivity.checkConnectivity();
+      _perbaruiStatus(initial);
+      _connSub = connectivity.onConnectivityChanged.listen(
+        _perbaruiStatus,
+        onError: (_) {},
+      );
+    } catch (_) {
+      // Aman di lingkungan test / platform tanpa plugin connectivity
+    }
+  }
+
+  void _perbaruiStatus(List<ConnectivityResult> results) {
+    final offline = results.isEmpty ||
+        results.every((r) => r == ConnectivityResult.none);
+    if (mounted && _isOffline != offline) {
+      setState(() => _isOffline = offline);
+    }
+  }
+
+  @override
+  void dispose() {
+    _connSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final topPad = MediaQuery.of(context).padding.top;
+    return Stack(
+      children: [
+        widget.child,
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 260),
+            transitionBuilder: (child, anim) => SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, -1),
+                end: Offset.zero,
+              ).animate(anim),
+              child: FadeTransition(opacity: anim, child: child),
+            ),
+            child: _isOffline
+                ? Material(
+                    key: const ValueKey('offline_banner'),
+                    color: const Color(0xFFB71C1C),
+                    elevation: 6,
+                    child: Container(
+                      width: double.infinity,
+                      padding: EdgeInsets.fromLTRB(16, topPad + 7, 16, 8),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.wifi_off_rounded,
+                            color: Colors.white,
+                            size: 15,
+                          ),
+                          SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              'Koneksi internet terputus • Menunggu jaringan...',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(key: ValueKey('online_empty')),
+          ),
+        ),
+      ],
     );
   }
 }

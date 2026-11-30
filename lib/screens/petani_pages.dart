@@ -773,13 +773,22 @@ class BerandaPetani extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Halo, $namaUser',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'Halo, $namaUser',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (akun?.isVerified == true)
+                        badgeTerverifikasi(context, onColoredBanner: true),
+                    ],
                   ),
                   const SizedBox(height: 5),
                   Text(
@@ -1272,9 +1281,35 @@ class _RiwayatPetaniPageState extends State<RiwayatPetaniPage> {
                       )
                     : ListView.builder(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 118),
-                        itemCount: daftar.length,
+                        itemCount:
+                            daftar.length + (data.hasMoreSupplies ? 1 : 0),
                         itemBuilder: (context, index) {
-                        final p = daftar[index];
+                          if (index >= daftar.length) {
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 6, bottom: 12),
+                              child: OutlinedButton.icon(
+                                onPressed: data.muatLebihBanyakPasokan,
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: merah,
+                                  side: BorderSide(
+                                    color: merah.withValues(alpha: 0.5),
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 12,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.expand_more_rounded),
+                                label: const Text(
+                                  'Muat Lebih Banyak',
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            );
+                          }
+                          final p = daftar[index];
                         final warna = p.status == 'Diterima'
                             ? hijau
                             : p.status == 'Ditolak'

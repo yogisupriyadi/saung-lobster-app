@@ -6,6 +6,7 @@ import 'package:saunglobster/models/akun_pengguna.dart';
 import 'package:saunglobster/models/intake_session.dart';
 import 'package:saunglobster/models/pasokan.dart';
 import 'package:saunglobster/models/pesanan_restoran.dart';
+import 'package:saunglobster/services/chat_service.dart';
 import 'package:saunglobster/services/media_location_service.dart';
 import 'package:saunglobster/services/notification_service.dart';
 
@@ -84,6 +85,11 @@ class DataSaungLobster extends ChangeNotifier {
   String? _syncedUid;
   String? _syncedPeran;
 
+  int suppliesLimit = 20;
+  int ordersLimit = 20;
+  bool hasMoreSupplies = false;
+  bool hasMoreOrders = false;
+
   bool _configReady = false;
   bool _categoriesReady = false;
   bool _suppliesReady = false;
@@ -112,6 +118,10 @@ class DataSaungLobster extends ChangeNotifier {
         mulaiSinkronisasiFirestore(akun);
       }
       NotificationService.instance.mulaiDengarkanNotifikasi(
+        uid: akun.id,
+        peran: akun.peran,
+      );
+      ChatService.instance.mulaiPantauUnread(
         uid: akun.id,
         peran: akun.peran,
       );
@@ -218,56 +228,14 @@ class DataSaungLobster extends ChangeNotifier {
       onError: _tanganiStreamError,
     );
 
-    // 3. supplies (HANYA Admin & Petani — isolasi total dari Restoran)
+    // 3. supplies (HANYA Admin & Petani — isolasi total dari Restoran + paginasi .limit)
     if (isAdmin || isPetani) {
-      final Query<Map<String, dynamic>> supplyQuery = isAdmin
-          ? _db.collection('supplies')
-          : _db.collection('supplies').where('petaniUid', isEqualTo: akun.id);
-
-      _suppliesSub = supplyQuery.snapshots().listen(
-        (snap) {
-          final items = snap.docs.map(Pasokan.fromFirestore).toList()
-            ..sort((a, b) {
-              final ta = a.createdAt ?? DateTime(2000);
-              final tb = b.createdAt ?? DateTime(2000);
-              final cmp = tb.compareTo(ta);
-              if (cmp != 0) return cmp;
-              return b.id.compareTo(a.id);
-            });
-          pasokan
-            ..clear()
-            ..addAll(items);
-          _suppliesReady = true;
-          _updateLoadingState();
-        },
-        onError: _tanganiStreamError,
-      );
+      _pasangListenerSupplies(akun: akun, isAdmin: isAdmin);
     }
 
-    // 4. orders (HANYA Admin & Restoran — isolasi total dari Petani)
+    // 4. orders (HANYA Admin & Restoran — isolasi total dari Petani + paginasi .limit)
     if (isAdmin || isRestoran) {
-      final Query<Map<String, dynamic>> orderQuery = isAdmin
-          ? _db.collection('orders')
-          : _db.collection('orders').where('restoranUid', isEqualTo: akun.id);
-
-      _ordersSub = orderQuery.snapshots().listen(
-        (snap) {
-          final items = snap.docs.map(PesananRestoran.fromFirestore).toList()
-            ..sort((a, b) {
-              final ta = a.createdAt ?? DateTime(2000);
-              final tb = b.createdAt ?? DateTime(2000);
-              final cmp = tb.compareTo(ta);
-              if (cmp != 0) return cmp;
-              return b.id.compareTo(a.id);
-            });
-          pesanan
-            ..clear()
-            ..addAll(items);
-          _ordersReady = true;
-          _updateLoadingState();
-        },
-        onError: _tanganiStreamError,
-      );
+      _pasangListenerOrders(akun: akun, isAdmin: isAdmin);
     }
 
     // 5. intake_sessions (HANYA Admin & Petani — isolasi total dari Restoran)
@@ -286,6 +254,96 @@ class DataSaungLobster extends ChangeNotifier {
       );
     }
 
+    notifyListeners();
+  }
+
+  void _pasangListenerSupplies({
+    required AkunPengguna akun,
+    required bool isAdmin,
+  }) {
+    _suppliesSub?.cancel();
+    final Query<Map<String, dynamic>> supplyQuery = isAdmin
+        ? _db
+            .collection('supplies')
+            .orderBy('createdAt', descending: true)
+            .limit(suppliesLimit)
+        : _db
+            .collection('supplies')
+            .where('petaniUid', isEqualTo: akun.id)
+            .limit(suppliesLimit);
+
+    _suppliesSub = supplyQuery.snapshots().listen(
+      (snap) {
+        hasMoreSupplies = snap.docs.length >= suppliesLimit;
+        final items = snap.docs.map(Pasokan.fromFirestore).toList()
+          ..sort((a, b) {
+            final ta = a.createdAt ?? DateTime(2000);
+            final tb = b.createdAt ?? DateTime(2000);
+            final cmp = tb.compareTo(ta);
+            if (cmp != 0) return cmp;
+            return b.id.compareTo(a.id);
+          });
+        pasokan
+          ..clear()
+          ..addAll(items);
+        _suppliesReady = true;
+        _updateLoadingState();
+      },
+      onError: _tanganiStreamError,
+    );
+  }
+
+  void _pasangListenerOrders({
+    required AkunPengguna akun,
+    required bool isAdmin,
+  }) {
+    _ordersSub?.cancel();
+    final Query<Map<String, dynamic>> orderQuery = isAdmin
+        ? _db
+            .collection('orders')
+            .orderBy('createdAt', descending: true)
+            .limit(ordersLimit)
+        : _db
+            .collection('orders')
+            .where('restoranUid', isEqualTo: akun.id)
+            .limit(ordersLimit);
+
+    _ordersSub = orderQuery.snapshots().listen(
+      (snap) {
+        hasMoreOrders = snap.docs.length >= ordersLimit;
+        final items = snap.docs.map(PesananRestoran.fromFirestore).toList()
+          ..sort((a, b) {
+            final ta = a.createdAt ?? DateTime(2000);
+            final tb = b.createdAt ?? DateTime(2000);
+            final cmp = tb.compareTo(ta);
+            if (cmp != 0) return cmp;
+            return b.id.compareTo(a.id);
+          });
+        pesanan
+          ..clear()
+          ..addAll(items);
+        _ordersReady = true;
+        _updateLoadingState();
+      },
+      onError: _tanganiStreamError,
+    );
+  }
+
+  /// Menaikkan paginasi riwayat pasokan +20 secara dinamis.
+  void muatLebihBanyakPasokan() {
+    final akun = akunAktif;
+    if (akun == null) return;
+    suppliesLimit += 20;
+    _pasangListenerSupplies(akun: akun, isAdmin: akun.peran == 'Admin');
+    notifyListeners();
+  }
+
+  /// Menaikkan paginasi riwayat pesanan +20 secara dinamis.
+  void muatLebihBanyakPesanan() {
+    final akun = akunAktif;
+    if (akun == null) return;
+    ordersLimit += 20;
+    _pasangListenerOrders(akun: akun, isAdmin: akun.peran == 'Admin');
     notifyListeners();
   }
 
@@ -333,8 +391,13 @@ class DataSaungLobster extends ChangeNotifier {
   void hentiSinkronisasiFirestore() {
     _batalkanSemuaListener();
     NotificationService.instance.hentikanListener();
+    ChatService.instance.hentikanPantauUnread();
     _syncedUid = null;
     _syncedPeran = null;
+    suppliesLimit = 20;
+    ordersLimit = 20;
+    hasMoreSupplies = false;
+    hasMoreOrders = false;
     isLoadingFirestore = false;
     firestoreError = null;
     daftarKategori.clear();
@@ -1061,6 +1124,7 @@ class DataSaungLobster extends ChangeNotifier {
           'updatedAt': FieldValue.serverTimestamp(),
         });
 
+        final isTempo = metodePembayaran.toLowerCase().contains('tempo');
         final orderBaru = PesananRestoran(
           id: DateTime.now().microsecondsSinceEpoch % 100000,
           docId: orderRef.id,
@@ -1087,6 +1151,8 @@ class DataSaungLobster extends ChangeNotifier {
           metodePembayaran: metodePembayaran,
           latitude: latitude ?? -6.8588,
           longitude: longitude ?? 107.4792,
+          jatuhTempo:
+              isTempo ? DateTime.now().add(const Duration(days: 7)) : null,
         );
 
         tx.set(orderRef, orderBaru.toMap(isNew: true));
@@ -1326,6 +1392,90 @@ class DataSaungLobster extends ChangeNotifier {
       return null;
     } catch (e) {
       return 'Gagal menyimpan bukti pembayaran: $e';
+    }
+  }
+
+  /// Konfirmasi pesanan diterima sehat oleh Restoran -> Selesai + simpan `konfirmasiTerimaAt` + notif Admin.
+  Future<String?> konfirmasiTerimaPesanan(PesananRestoran order) async {
+    try {
+      await _db.collection('orders').doc(order.docId).update({
+        'statusKirim': 'Selesai',
+        'konfirmasiTerimaAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      NotificationService.instance.kirimNotifikasi(
+        targetRole: 'Admin',
+        judul: 'Pesanan Diterima (Sehat)',
+        pesan:
+            '${order.namaRestoran} mengonfirmasi pesanan #ORD-${order.id} diterima dalam kondisi sehat.',
+        tipe: 'order',
+      );
+      return null;
+    } catch (e) {
+      return 'Gagal mengonfirmasi penerimaan pesanan: $e';
+    }
+  }
+
+  /// Pengajuan Klaim Garansi Hidup (DoA) oleh Restoran dengan wajib foto Base64.
+  Future<String?> ajukanKlaimDoa({
+    required PesananRestoran order,
+    required double beratMatiKg,
+    required String catatan,
+    required String fotoDoaUrl,
+  }) async {
+    if (beratMatiKg <= 0 || beratMatiKg > order.beratKg) {
+      return 'Berat lobster mati harus > 0 dan maksimal ${order.beratKg.toStringAsFixed(1)} kg.';
+    }
+    if (fotoDoaUrl.trim().isEmpty) {
+      return 'Foto bukti klaim Garansi Hidup (DoA) wajib dilampirkan.';
+    }
+    try {
+      await _db.collection('orders').doc(order.docId).update({
+        'beratMatiKg': double.parse(beratMatiKg.toStringAsFixed(2)),
+        'catatanDoa': catatan.trim().isEmpty
+            ? 'Klaim Garansi Hidup (DoA)'
+            : catatan.trim(),
+        'fotoDoaUrl': fotoDoaUrl.trim(),
+        'statusKlaimDoa': 'Diajukan',
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      NotificationService.instance.kirimNotifikasi(
+        targetRole: 'Admin',
+        judul: 'Klaim Garansi Hidup (DoA)',
+        pesan:
+            '${order.namaRestoran} mengajukan klaim DoA (${beratMatiKg.toStringAsFixed(1)} kg) pada #ORD-${order.id}.',
+        tipe: 'order',
+      );
+      return null;
+    } catch (e) {
+      return 'Gagal mengajukan klaim Garansi Hidup: $e';
+    }
+  }
+
+  /// Tinjauan Admin untuk menyetujui atau menolak Klaim Garansi Hidup (DoA).
+  Future<String?> prosesKlaimDoa(
+    PesananRestoran order, {
+    required bool disetujui,
+  }) async {
+    try {
+      final statusBaru = disetujui ? 'Disetujui' : 'Ditolak';
+      await _db.collection('orders').doc(order.docId).update({
+        'statusKlaimDoa': statusBaru,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      NotificationService.instance.kirimNotifikasi(
+        targetUid: order.restoranUid,
+        judul: disetujui
+            ? 'Klaim Garansi Hidup Disetujui'
+            : 'Klaim Garansi Hidup Ditolak',
+        pesan: disetujui
+            ? 'Klaim DoA pada #ORD-${order.id} telah disetujui Admin SaungLobster.'
+            : 'Klaim DoA pada #ORD-${order.id} belum dapat disetujui. Hubungi Admin untuk detail.',
+        tipe: 'order',
+      );
+      return null;
+    } catch (e) {
+      return 'Gagal memproses klaim DoA: $e';
     }
   }
 

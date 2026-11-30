@@ -5,6 +5,9 @@ import 'package:saunglobster/models/pasokan.dart';
 import 'package:saunglobster/models/pesanan_restoran.dart';
 import 'package:saunglobster/screens/detail_transaksi_page.dart';
 import 'package:saunglobster/screens/kelola_member_page.dart';
+import 'package:saunglobster/screens/pos_timbang_page.dart';
+import 'package:saunglobster/screens/scan_qr_restock_page.dart';
+import 'package:saunglobster/services/pdf_report_service.dart';
 import 'package:saunglobster/state/data_saung_lobster.dart';
 import 'package:saunglobster/widgets/komponen_ui.dart';
 
@@ -1017,12 +1020,45 @@ void bukaFormPesananAdmin(
 }
 
 // =====================================================
-// 1. BERANDA ANALITIK ADMIN + LAPORAN KEUNTUNGAN HPP
+// 1. BERANDA ANALITIK ADMIN + LAPORAN KEUNTUNGAN HPP + FILTER TANGGAL & PDF
 // =====================================================
-class BerandaAdmin extends StatelessWidget {
+class BerandaAdmin extends StatefulWidget {
   final ValueChanged<int>? onPindahTab;
 
   const BerandaAdmin({super.key, this.onPindahTab});
+
+  @override
+  State<BerandaAdmin> createState() => _BerandaAdminState();
+}
+
+class _BerandaAdminState extends State<BerandaAdmin> {
+  String _filterPeriode = 'Semua';
+  bool _sedangExportPdf = false;
+
+  static const List<String> _opsiPeriode = [
+    'Hari Ini',
+    '7 Hari',
+    'Bulan Ini',
+    'Semua',
+  ];
+
+  bool _masukPeriode(DateTime? createdAt, String tanggalStr) {
+    if (_filterPeriode == 'Semua') return true;
+    final dt = createdAt ?? DateTime.tryParse(tanggalStr) ?? DateTime.now();
+    final now = DateTime.now();
+    if (_filterPeriode == 'Hari Ini') {
+      return dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    }
+    if (_filterPeriode == '7 Hari') {
+      final batas = DateTime(now.year, now.month, now.day)
+          .subtract(const Duration(days: 6));
+      return !dt.isBefore(batas);
+    }
+    if (_filterPeriode == 'Bulan Ini') {
+      return dt.year == now.year && dt.month == now.month;
+    }
+    return true;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1051,6 +1087,52 @@ class BerandaAdmin extends StatelessWidget {
             .take(2)
             .toList();
 
+        // Filter transaksi berdasarkan ChoiceChip rentang tanggal
+        final filteredOrders = data.pesanan
+            .where((o) => _masukPeriode(o.createdAt, o.tanggal))
+            .toList();
+        final filteredSupplies = data.pasokan
+            .where((p) => _masukPeriode(p.createdAt, p.tanggal))
+            .toList();
+
+        final double omzetPeriode =
+            filteredOrders.fold(0, (a, o) => a + o.totalHarga);
+        final double modalHppPeriode =
+            filteredOrders.fold(0, (a, o) => a + o.modalProduk);
+        final double labaKotorPeriode =
+            filteredOrders.fold(0, (a, o) => a + o.labaOrder);
+        final double labaLunasPeriode = filteredOrders
+            .where((o) => o.isLunas)
+            .fold(0, (a, o) => a + o.labaOrder);
+        final double potensiTempoPeriode = filteredOrders
+            .where((o) => !o.isLunas)
+            .fold(0, (a, o) => a + o.labaOrder);
+        final double piutangTempoPeriode = filteredOrders
+            .where((o) => !o.isLunas)
+            .fold(0, (a, o) => a + o.totalHarga);
+        final int jumlahTempoPeriode =
+            filteredOrders.where((o) => !o.isLunas).length;
+        final double omzetProdukPeriode =
+            filteredOrders.fold(0, (a, o) => a + o.subtotalProduk);
+        final double persenMarginPeriode = omzetProdukPeriode <= 0
+            ? 0
+            : (labaKotorPeriode / omzetProdukPeriode) * 100;
+        final double rasioLunasPeriode = omzetPeriode <= 0
+            ? 1.0
+            : ((omzetPeriode - piutangTempoPeriode) / omzetPeriode)
+                .clamp(0.0, 1.0);
+
+        final suppliesDiterimaPeriode =
+            filteredSupplies.where((p) => p.status == 'Diterima').toList();
+        final double volumePanenPeriode =
+            suppliesDiterimaPeriode.fold(0, (a, p) => a + p.beratDiterima);
+        final double kewajibanPetaniPeriode = suppliesDiterimaPeriode
+            .where((p) => !p.danaDicairkan)
+            .fold(0, (a, p) => a + p.totalBayar);
+        final int jmlBelumCairPeriode = suppliesDiterimaPeriode
+            .where((p) => !p.danaDicairkan)
+            .length;
+
         return RefreshIndicator(
           color: merah,
           onRefresh: data.muatUlangFirestore,
@@ -1066,13 +1148,25 @@ class BerandaAdmin extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Halo, ${akun?.nama ?? 'Admin'}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 19,
-                            fontWeight: FontWeight.bold,
-                          ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              'Halo, ${akun?.nama ?? 'Admin'}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 19,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            if (akun?.isVerified == true)
+                              badgeTerverifikasi(
+                                context,
+                                onColoredBanner: true,
+                              ),
+                          ],
                         ),
                         const SizedBox(height: 5),
                         Row(
@@ -1119,6 +1213,135 @@ class BerandaAdmin extends StatelessWidget {
             const KartuKontrolSesiPenerimaan(),
             const SizedBox(height: 12),
 
+            Row(
+              children: [
+                Expanded(
+                  child: GlassCard(
+                    padding: const EdgeInsets.all(14),
+                    borderRadius: 20,
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const PosTimbangPage(),
+                        ),
+                      );
+                    },
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: merah.withValues(alpha: 0.16),
+                            border: Border.all(
+                              color: merah.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.qr_code_2_rounded,
+                            color: merah,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Pos Timbang & QR',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: teksUtama,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13.2,
+                                ),
+                              ),
+                              Text(
+                                'Cetak Label 58mm',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: teksSekunder,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: GlassCard(
+                    padding: const EdgeInsets.all(14),
+                    borderRadius: 20,
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const ScanQrRestockPage(),
+                        ),
+                      );
+                    },
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: hijau.withValues(alpha: 0.16),
+                            border: Border.all(
+                              color: hijau.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.qr_code_scanner_rounded,
+                            color: hijau,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Scan QR Restock',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: teksUtama,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13.2,
+                                ),
+                              ),
+                              Text(
+                                'Restock & Lacak',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: teksSekunder,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
             kartuMenu(
               context,
               ikon: Icons.groups_rounded,
@@ -1138,6 +1361,21 @@ class BerandaAdmin extends StatelessWidget {
             const SizedBox(height: 14),
 
             judulBagian(context, 'Ringkasan Operasional'),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: _opsiPeriode.map((p) {
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8, bottom: 10),
+                    child: ChoiceChip(
+                      label: Text(p),
+                      selected: _filterPeriode == p,
+                      onSelected: (_) => setState(() => _filterPeriode = p),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
             LayoutBuilder(
               builder: (context, constraints) {
                 final tileWidth = (constraints.maxWidth - 12) / 2;
@@ -1158,20 +1396,20 @@ class BerandaAdmin extends StatelessWidget {
                       warna: hijau,
                     ),
                     GlassStatCard(
-                      judul: 'Panen Menunggu',
-                      nilai: '${data.jumlahMenunggu} item',
-                      ikon: Icons.pending_actions_rounded,
+                      judul: 'Panen ($_filterPeriode)',
+                      nilai: '${volumePanenPeriode.toStringAsFixed(1)} kg',
+                      ikon: Icons.scale_rounded,
                       warna: emas,
                     ),
                     GlassStatCard(
-                      judul: 'Order Aktif',
-                      nilai: '${data.jumlahPesananAktif} order',
+                      judul: 'Order ($_filterPeriode)',
+                      nilai: '${filteredOrders.length} order',
                       ikon: Icons.local_shipping_rounded,
                       warna: const Color(0xFF3A86FF),
                     ),
                     GlassStatCard(
-                      judul: 'Nilai Aset Stok',
-                      nilai: rupiah(data.totalNilaiStok),
+                      judul: 'Omzet ($_filterPeriode)',
+                      nilai: rupiah(omzetPeriode),
                       ikon: Icons.payments_rounded,
                       warna: merah,
                     ),
@@ -1181,7 +1419,7 @@ class BerandaAdmin extends StatelessWidget {
             ),
             const SizedBox(height: 14),
 
-            // LAPORAN KEUNTUNGAN & ARUS KAS ADMIN (BERBASIS HPP)
+            // LAPORAN KEUNTUNGAN & ARUS KAS ADMIN (BERBASIS HPP + FILTER PERIODE)
             GlassCard(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -1190,17 +1428,21 @@ class BerandaAdmin extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Keuntungan & Arus Kas',
-                        style: TextStyle(
-                          color: teksUtama,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
+                      Expanded(
+                        child: Text(
+                          'Keuntungan & Arus Kas ($_filterPeriode)',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: teksUtama,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 8),
                       badgeStatus(
                         context,
-                        'Margin ${data.persenMarginLaba.toStringAsFixed(1)}%',
+                        'Margin ${persenMarginPeriode.toStringAsFixed(1)}%',
                         hijau,
                       ),
                     ],
@@ -1230,7 +1472,7 @@ class BerandaAdmin extends StatelessWidget {
                               ),
                               const SizedBox(height: 3),
                               Text(
-                                '+${rupiah(data.labaTerealisasi)}',
+                                '+${rupiah(labaLunasPeriode)}',
                                 style: const TextStyle(
                                   color: hijau,
                                   fontWeight: FontWeight.bold,
@@ -1253,7 +1495,7 @@ class BerandaAdmin extends StatelessWidget {
                               ),
                               const SizedBox(height: 3),
                               Text(
-                                '+${rupiah(data.potensiLabaTempo)}',
+                                '+${rupiah(potensiTempoPeriode)}',
                                 style: const TextStyle(
                                   color: emas,
                                   fontWeight: FontWeight.bold,
@@ -1274,7 +1516,7 @@ class BerandaAdmin extends StatelessWidget {
                         child: _kolomKeuangan(
                           context,
                           'Omzet Jual',
-                          data.totalPenjualan,
+                          omzetPeriode,
                           const Color(0xFF3A86FF),
                         ),
                       ),
@@ -1282,7 +1524,7 @@ class BerandaAdmin extends StatelessWidget {
                         child: _kolomKeuangan(
                           context,
                           'Modal HPP',
-                          data.totalModalTerjual,
+                          modalHppPeriode,
                           teksUtama,
                         ),
                       ),
@@ -1290,7 +1532,7 @@ class BerandaAdmin extends StatelessWidget {
                         child: _kolomKeuangan(
                           context,
                           'Total Laba',
-                          data.labaKotorPenjualan,
+                          labaKotorPeriode,
                           hijau,
                         ),
                       ),
@@ -1300,7 +1542,7 @@ class BerandaAdmin extends StatelessWidget {
                   ClipRRect(
                     borderRadius: BorderRadius.circular(8),
                     child: LinearProgressIndicator(
-                      value: data.rasioPelunasan,
+                      value: rasioLunasPeriode,
                       minHeight: 7,
                       backgroundColor: merah.withValues(alpha: 0.18),
                       valueColor: const AlwaysStoppedAnimation<Color>(hijau),
@@ -1311,13 +1553,13 @@ class BerandaAdmin extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'Piutang Tempo Resto (${data.jumlahOrderTempo} order)',
+                        'Piutang Tempo Resto ($jumlahTempoPeriode order)',
                         style: TextStyle(color: teksSekunder, fontSize: 11),
                       ),
                       Text(
-                        rupiah(data.totalPiutangTempo),
+                        rupiah(piutangTempoPeriode),
                         style: TextStyle(
-                          color: data.totalPiutangTempo > 0 ? emas : hijau,
+                          color: piutangTempoPeriode > 0 ? emas : hijau,
                           fontWeight: FontWeight.bold,
                           fontSize: 12,
                         ),
@@ -1329,18 +1571,51 @@ class BerandaAdmin extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'Kewajiban Cair ke Petani (${data.jumlahMenungguCairPetani} item)',
+                        'Kewajiban Cair ke Petani ($jmlBelumCairPeriode item)',
                         style: TextStyle(color: teksSekunder, fontSize: 11),
                       ),
                       Text(
-                        rupiah(data.totalKewajibanPetani),
+                        rupiah(kewajibanPetaniPeriode),
                         style: TextStyle(
-                          color: data.totalKewajibanPetani > 0 ? merah : hijau,
+                          color: kewajibanPetaniPeriode > 0 ? merah : hijau,
                           fontWeight: FontWeight.bold,
                           fontSize: 12,
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 14),
+                  GlassPrimaryButton(
+                    label: 'Export Rekap Laba HPP (PDF)',
+                    icon: Icons.picture_as_pdf_rounded,
+                    isLoading: _sedangExportPdf,
+                    onPressed: _sedangExportPdf
+                        ? null
+                        : () async {
+                            setState(() => _sedangExportPdf = true);
+                            try {
+                              await PdfReportService.instance
+                                  .cetakRekapLabaAdminPdf(
+                                labelPeriode: _filterPeriode,
+                                orders: filteredOrders,
+                                supplies: filteredSupplies,
+                              );
+                            } catch (e) {
+                              if (context.mounted) {
+                                await GlassFeedbackDialog.show(
+                                  context,
+                                  isSuccess: false,
+                                  title: 'Gagal Export PDF',
+                                  message:
+                                      'Tidak dapat membuat laporan PDF saat ini. ($e)',
+                                );
+                              }
+                            } finally {
+                              if (mounted) {
+                                setState(() => _sedangExportPdf = false);
+                              }
+                            }
+                          },
                   ),
                 ],
               ),
@@ -1424,7 +1699,7 @@ class BerandaAdmin extends StatelessWidget {
                     keterangan:
                         '${p.kategori} • $jarak km • Menunggu verifikasi',
                     warna: emas,
-                    onTap: () => onPindahTab?.call(1),
+                    onTap: () => widget.onPindahTab?.call(1),
                   ),
                 );
               }),
@@ -1465,7 +1740,7 @@ class BerandaAdmin extends StatelessWidget {
               keterangan:
                   '${data.daftarKategori.length} ukuran aktif • tambah/edit/hapus lewat GUI',
               warna: hijau,
-              onTap: () => onPindahTab?.call(2),
+              onTap: () => widget.onPindahTab?.call(2),
             ),
             const SizedBox(height: 10),
             kartuMenu(
@@ -1475,7 +1750,7 @@ class BerandaAdmin extends StatelessWidget {
               keterangan:
                   '${data.daftarMitraRestoranUnik.length} pelanggan • ${data.pesanan.length} total order',
               warna: merah,
-              onTap: () => onPindahTab?.call(3),
+              onTap: () => widget.onPindahTab?.call(3),
             ),
           ],
         ),
@@ -1530,26 +1805,52 @@ class _PenerimaanPageState extends State<PenerimaanPage> {
   void _periksaPasokan(BuildContext context, Pasokan p) {
     final beratController = TextEditingController(text: p.jumlah.toString());
 
-    showDialog(
+    showModalBottomSheet<void>(
       context: context,
-      builder: (dialogContext) {
-        final teksUtama = warnaTeksUtama(dialogContext);
-        final teksSekunder = warnaTeksSekunder(dialogContext);
+      isScrollControlled: true,
+      backgroundColor: warnaModalSheet(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetContext) {
+        final teksUtama = warnaTeksUtama(sheetContext);
+        final teksSekunder = warnaTeksSekunder(sheetContext);
 
-        return AlertDialog(
-          title: Text(
-            'Verifikasi Timbangan',
-            style: TextStyle(color: teksUtama),
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            16,
+            20,
+            MediaQuery.of(sheetContext).viewInsets.bottom + 24,
           ),
-          content: Column(
+          child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Mitra: ${p.namaPetani}', style: TextStyle(color: teksUtama)),
-              Text('Ukuran: ${p.kategori}',
-                  style: TextStyle(color: teksSekunder)),
-              Text('Diajukan: ${p.jumlah} kg',
-                  style: TextStyle(color: teksSekunder)),
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: teksSekunder.withValues(alpha: 0.35),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Verifikasi Timbangan',
+                style: TextStyle(
+                  color: teksUtama,
+                  fontSize: 19,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Mitra: ${p.namaPetani} • ${p.kategori} (Diajukan ${p.jumlah} kg)',
+                style: TextStyle(color: teksSekunder, fontSize: 12.5),
+              ),
               const SizedBox(height: 14),
               TextField(
                 controller: beratController,
@@ -1557,62 +1858,54 @@ class _PenerimaanPageState extends State<PenerimaanPage> {
                     const TextInputType.numberWithOptions(decimal: true),
                 style: TextStyle(color: teksUtama),
                 decoration: glassInputDecoration(
-                  dialogContext,
+                  sheetContext,
                   label: 'Berat aktual diterima (kg)',
                   icon: Icons.scale_outlined,
                 ),
               ),
+              const SizedBox(height: 18),
+              GlassSlideToConfirm(
+                label: 'Geser untuk ACC Timbangan',
+                accentColor: hijau,
+                onConfirmed: () async {
+                  final berat = double.tryParse(
+                    beratController.text.replaceAll(',', '.'),
+                  );
+                  if (berat == null) {
+                    await GlassFeedbackDialog.show(
+                      sheetContext,
+                      isSuccess: false,
+                      title: 'Berat Tidak Valid',
+                      message: 'Masukkan angka berat timbangan yang valid.',
+                    );
+                    return;
+                  }
+                  final err =
+                      await DataSaungLobster.instance.terimaPasokan(p, berat);
+                  if (!sheetContext.mounted) return;
+                  if (err != null) {
+                    await GlassFeedbackDialog.show(
+                      sheetContext,
+                      isSuccess: false,
+                      title: 'Gagal Menerima Panen',
+                      message: err,
+                    );
+                    return;
+                  }
+                  Navigator.pop(sheetContext);
+                  if (context.mounted) {
+                    await GlassFeedbackDialog.show(
+                      context,
+                      isSuccess: true,
+                      title: 'Panen Diterima',
+                      message:
+                          'Timbangan ${berat.toStringAsFixed(1)} kg (${p.kategori}) berhasil diverifikasi & stok gudang otomatis bertambah.',
+                    );
+                  }
+                },
+              ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text('Batal', style: TextStyle(color: teksSekunder)),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: hijau,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () async {
-                final berat = double.tryParse(
-                  beratController.text.replaceAll(',', '.'),
-                );
-                if (berat == null) {
-                  await GlassFeedbackDialog.show(
-                    dialogContext,
-                    isSuccess: false,
-                    title: 'Berat Tidak Valid',
-                    message: 'Masukkan angka berat timbangan yang valid.',
-                  );
-                  return;
-                }
-                final err =
-                    await DataSaungLobster.instance.terimaPasokan(p, berat);
-                if (!dialogContext.mounted) return;
-                if (err != null) {
-                  await GlassFeedbackDialog.show(
-                    dialogContext,
-                    isSuccess: false,
-                    title: 'Gagal Menerima Panen',
-                    message: err,
-                  );
-                  return;
-                }
-                Navigator.pop(dialogContext);
-                if (context.mounted) {
-                  await GlassFeedbackDialog.show(
-                    context,
-                    isSuccess: true,
-                    title: 'Panen Diterima',
-                    message:
-                        'Timbangan ${berat.toStringAsFixed(1)} kg (${p.kategori}) berhasil diverifikasi & stok gudang otomatis bertambah.',
-                  );
-                }
-              },
-              child: const Text('Terima'),
-            ),
-          ],
         );
       },
     );
@@ -1678,7 +1971,9 @@ class _PenerimaanPageState extends State<PenerimaanPage> {
                 onRefresh: data.muatUlangFirestore,
                 child: ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 118),
-                  itemCount: daftar.isEmpty ? 2 : daftar.length + 1,
+                  itemCount: daftar.isEmpty
+                      ? 2
+                      : daftar.length + 1 + (data.hasMoreSupplies ? 1 : 0),
                   itemBuilder: (context, rawIndex) {
                     if (rawIndex == 0) {
                       return const Padding(
@@ -1693,6 +1988,29 @@ class _PenerimaanPageState extends State<PenerimaanPage> {
                           child: Text(
                             'Belum ada pengajuan panen yang cocok.',
                             style: TextStyle(color: teksSekunder),
+                          ),
+                        ),
+                      );
+                    }
+                    if (rawIndex - 1 >= daftar.length) {
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 6, bottom: 12),
+                        child: OutlinedButton.icon(
+                          onPressed: data.muatLebihBanyakPasokan,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: merah,
+                            side: BorderSide(
+                              color: merah.withValues(alpha: 0.5),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          icon: const Icon(Icons.expand_more_rounded),
+                          label: const Text(
+                            'Muat Lebih Banyak',
+                            style: TextStyle(fontWeight: FontWeight.bold),
                           ),
                         ),
                       );
@@ -2097,6 +2415,42 @@ class KatalogAdminPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: GlassPrimaryButton(
+                    label: 'Pos Timbang & QR',
+                    icon: Icons.qr_code_2_rounded,
+                    warna: merah,
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const PosTimbangPage(),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: GlassPrimaryButton(
+                    label: 'Scan QR Restock',
+                    icon: Icons.qr_code_scanner_rounded,
+                    warna: hijau,
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const ScanQrRestockPage(),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
             GlassCard(
               padding: const EdgeInsets.all(14),
               borderRadius: 20,
@@ -2422,9 +2776,34 @@ class _PesananPageState extends State<PesananPage> {
                       )
                     : ListView.builder(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 118),
-                        itemCount: daftar.length,
+                        itemCount: daftar.length + (data.hasMoreOrders ? 1 : 0),
                         itemBuilder: (context, index) {
-                        final o = daftar[index];
+                          if (index >= daftar.length) {
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 6, bottom: 12),
+                              child: OutlinedButton.icon(
+                                onPressed: data.muatLebihBanyakPesanan,
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: merah,
+                                  side: BorderSide(
+                                    color: merah.withValues(alpha: 0.5),
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 12,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.expand_more_rounded),
+                                label: const Text(
+                                  'Muat Lebih Banyak',
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            );
+                          }
+                          final o = daftar[index];
                         final warnaKirim = o.statusKirim == 'Selesai'
                             ? hijau
                             : o.statusKirim == 'Dikirim'
@@ -2528,6 +2907,27 @@ class _PesananPageState extends State<PesananPage> {
                                           o.isLunas ? 'Lunas' : 'Tempo',
                                           o.isLunas ? hijau : merah,
                                         ),
+                                        if (badgeStatusJatuhTempo(
+                                              context,
+                                              o.jatuhTempo,
+                                              o.isLunas,
+                                            ) !=
+                                            null)
+                                          badgeStatusJatuhTempo(
+                                            context,
+                                            o.jatuhTempo,
+                                            o.isLunas,
+                                          )!,
+                                        if (o.statusKlaimDoa != 'Tidak Ada')
+                                          badgeStatus(
+                                            context,
+                                            'DoA: ${o.statusKlaimDoa}',
+                                            o.statusKlaimDoa == 'Disetujui'
+                                                ? hijau
+                                                : o.statusKlaimDoa == 'Ditolak'
+                                                    ? merah
+                                                    : emas,
+                                          ),
                                         badgeStatus(
                                           context,
                                           'Laba +${rupiah(o.labaOrder)}',

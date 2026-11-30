@@ -1077,6 +1077,7 @@ class _ProfilPenggunaPageState extends State<ProfilPenggunaPage> {
                         ),
                       ),
                       badgeStatus(context, akun.peran, warnaRole),
+                      if (akun.isVerified) badgeTerverifikasi(context),
                     ],
                   ),
                   const SizedBox(height: 6),

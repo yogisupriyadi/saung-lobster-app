@@ -79,7 +79,9 @@ class NotificationService {
   final ValueNotifier<List<NotifikasiItem>> daftarNotifikasi =
       ValueNotifier<List<NotifikasiItem>>([]);
   final ValueNotifier<int> jumlahBelumDibaca = ValueNotifier<int>(0);
+  final ValueNotifier<bool> adaNotifLainnya = ValueNotifier<bool>(false);
 
+  int _notifLimit = 20;
   bool _initialized = false;
   DateTime _waktuMulaiSesi = DateTime.now();
   bool _initialSnapshotHandled = false;
@@ -165,17 +167,37 @@ class NotificationService {
 
     _listeningUid = uid;
     _listeningRole = peran;
+    _notifLimit = 20;
     _waktuMulaiSesi = DateTime.now();
     _initialSnapshotHandled = false;
     _shownIds.clear();
 
     simpanFcmTokenKeUser(uid);
+    _pasangStreamNotifikasi(uid: uid, peran: peran);
+  }
 
+  /// Menaikkan batas paginasi notifikasi +20 secara dinamis.
+  void muatLebihBanyakNotifikasi() {
+    final uid = _listeningUid;
+    final peran = _listeningRole;
+    if (uid == null || peran == null) return;
+    _notifLimit += 20;
+    _pasangStreamNotifikasi(uid: uid, peran: peran);
+  }
+
+  void _pasangStreamNotifikasi({
+    required String uid,
+    required String peran,
+  }) {
+    _notifSub?.cancel();
     _notifSub = FirebaseFirestore.instance
         .collection('notifications')
+        .orderBy('createdAt', descending: true)
+        .limit(_notifLimit)
         .snapshots()
         .listen(
       (snapshot) {
+        adaNotifLainnya.value = snapshot.docs.length >= _notifLimit;
         final cocok = snapshot.docs
             .map(NotifikasiItem.fromFirestore)
             .where((item) {
@@ -375,6 +397,8 @@ class NotificationService {
     _tutupBannerAktif();
     daftarNotifikasi.value = [];
     jumlahBelumDibaca.value = 0;
+    adaNotifLainnya.value = false;
+    _notifLimit = 20;
   }
 }
 

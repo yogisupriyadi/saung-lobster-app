@@ -1414,6 +1414,363 @@ Widget badgeStatus(BuildContext context, String teks, Color warna) {
   );
 }
 
+/// Badge centang biru "Terverifikasi" untuk akun dengan `isVerified == true`
+Widget badgeTerverifikasi(
+  BuildContext context, {
+  bool onColoredBanner = false,
+}) {
+  const biruVerif = Color(0xFF3A86FF);
+  final dark = isTemaGelap(context);
+
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+    decoration: BoxDecoration(
+      color: onColoredBanner
+          ? Colors.white.withValues(alpha: 0.22)
+          : biruVerif.withValues(alpha: dark ? 0.22 : 0.14),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(
+        color: onColoredBanner
+            ? Colors.white.withValues(alpha: 0.55)
+            : biruVerif.withValues(alpha: 0.55),
+      ),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          Icons.verified_rounded,
+          size: 13.5,
+          color: onColoredBanner ? const Color(0xFF90E0EF) : biruVerif,
+        ),
+        const SizedBox(width: 4),
+        Text(
+          'Terverifikasi',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            color: onColoredBanner
+                ? Colors.white
+                : (dark ? const Color(0xFF90C2FF) : const Color(0xFF1D4E89)),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Badge status jatuh tempo otomatis untuk tagihan Tempo belum lunas:
+/// Menunggu (kuning), Segera Jatuh Tempo <= 2 hari (oranye), Lewat Jatuh Tempo (merah)
+Widget? badgeStatusJatuhTempo(
+  BuildContext context,
+  DateTime? jatuhTempo,
+  bool isLunas,
+) {
+  if (isLunas || jatuhTempo == null) return null;
+  final now = DateTime.now();
+  if (now.isAfter(jatuhTempo)) {
+    return badgeStatus(context, 'Lewat Jatuh Tempo', merah);
+  }
+  final sisa = jatuhTempo.difference(now);
+  if (sisa.inHours <= 48) {
+    return badgeStatus(
+      context,
+      'Segera Jatuh Tempo',
+      const Color(0xFFFF7B00),
+    );
+  }
+  return badgeStatus(context, 'Menunggu Tempo', emas);
+}
+
+/// Kapsul geser Liquid Glass ("Slide to Confirm") untuk aksi krusial
+class GlassSlideToConfirm extends StatefulWidget {
+  final String label;
+  final Future<void> Function() onConfirmed;
+  final Color? accentColor;
+  final bool isLoading;
+
+  const GlassSlideToConfirm({
+    super.key,
+    required this.label,
+    required this.onConfirmed,
+    this.accentColor,
+    this.isLoading = false,
+  });
+
+  @override
+  State<GlassSlideToConfirm> createState() => _GlassSlideToConfirmState();
+}
+
+class _GlassSlideToConfirmState extends State<GlassSlideToConfirm>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _resetController;
+  Animation<double>? _resetAnim;
+  double _fraction = 0.0;
+  bool _sedangMemproses = false;
+  bool _terkonfirmasi = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _resetController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    )..addListener(() {
+        if (_resetAnim != null && mounted) {
+          setState(() => _fraction = _resetAnim!.value);
+        }
+      });
+  }
+
+  @override
+  void dispose() {
+    _resetController.dispose();
+    super.dispose();
+  }
+
+  void _pantulKembali() {
+    _resetAnim = Tween<double>(begin: _fraction, end: 0.0).animate(
+      CurvedAnimation(parent: _resetController, curve: Curves.elasticOut),
+    );
+    _resetController.forward(from: 0.0);
+  }
+
+  Future<void> _picuKonfirmasi() async {
+    HapticFeedback.heavyImpact();
+    setState(() {
+      _fraction = 1.0;
+      _terkonfirmasi = true;
+      _sedangMemproses = true;
+    });
+    try {
+      await widget.onConfirmed();
+    } finally {
+      if (mounted) {
+        setState(() {
+          _sedangMemproses = false;
+          _terkonfirmasi = false;
+        });
+        _pantulKembali();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = isTemaGelap(context);
+    final accent = widget.accentColor ?? merah;
+    final gelapAccent = Color.lerp(accent, Colors.black, 0.28)!;
+    final sibuk = widget.isLoading || _sedangMemproses;
+    const double height = 58;
+    const double thumbSize = 48;
+    const double pad = 5;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.of(context).size.width - 36;
+        final travel = math.max(1.0, maxWidth - thumbSize - (pad * 2));
+        final thumbLeft = pad + (travel * _fraction.clamp(0.0, 1.0));
+        final textOpacity = (1.0 - (_fraction * 1.45)).clamp(0.0, 1.0);
+
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(32),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+            child: Container(
+              height: height,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(32),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: dark
+                      ? [
+                          accent.withValues(alpha: 0.24),
+                          const Color(0xFF17090D).withValues(alpha: 0.88),
+                        ]
+                      : [
+                          accent.withValues(alpha: 0.16),
+                          Colors.white.withValues(alpha: 0.88),
+                        ],
+                ),
+                border: Border.all(
+                  color: accent.withValues(alpha: dark ? 0.48 : 0.42),
+                  width: 1.25,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: accent.withValues(alpha: dark ? 0.26 : 0.16),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: Stack(
+                alignment: Alignment.centerLeft,
+                children: [
+                  // Jejak progres warna di belakang thumb
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: (thumbLeft + thumbSize + pad).clamp(
+                      thumbSize + pad * 2,
+                      maxWidth,
+                    ),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(32),
+                        gradient: LinearGradient(
+                          colors: [
+                            accent.withValues(alpha: 0.42),
+                            gelapAccent.withValues(alpha: 0.25),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // Teks shimmer panduan di tengah kapsul
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 44, right: 16),
+                      child: sibuk
+                          ? const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 17,
+                                  height: 17,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      Colors.white,
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(width: 10),
+                                Text(
+                                  'Memproses...',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Opacity(
+                              opacity: textOpacity,
+                              child: Shimmer.fromColors(
+                                baseColor: dark
+                                    ? Colors.white.withValues(alpha: 0.72)
+                                    : Color.lerp(accent, Colors.black, 0.30)!,
+                                highlightColor: Colors.white,
+                                period: const Duration(milliseconds: 1700),
+                                child: Text(
+                                  widget.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13.5,
+                                    letterSpacing: 0.25,
+                                  ),
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
+
+                  // Thumb bulat yang digeser dari kiri ke kanan
+                  Positioned(
+                    left: thumbLeft,
+                    top: pad,
+                    child: GestureDetector(
+                      onHorizontalDragStart: sibuk
+                          ? null
+                          : (_) {
+                              if (_resetController.isAnimating) {
+                                _resetController.stop();
+                              }
+                            },
+                      onHorizontalDragUpdate: sibuk
+                          ? null
+                          : (details) {
+                              setState(() {
+                                _fraction =
+                                    (_fraction + (details.delta.dx / travel))
+                                        .clamp(0.0, 1.0);
+                              });
+                            },
+                      onHorizontalDragEnd: sibuk
+                          ? null
+                          : (_) {
+                              if (_fraction >= 0.85) {
+                                _picuKonfirmasi();
+                              } else {
+                                _pantulKembali();
+                              }
+                            },
+                      onHorizontalDragCancel: sibuk ? null : _pantulKembali,
+                      child: Container(
+                        width: thumbSize,
+                        height: thumbSize,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [accent, gelapAccent],
+                          ),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.55),
+                            width: 1.4,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: accent.withValues(alpha: 0.48),
+                              blurRadius: 12,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: sibuk
+                            ? const Center(
+                                child: SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : Icon(
+                                _terkonfirmasi
+                                    ? Icons.check_rounded
+                                    : Icons.keyboard_double_arrow_right_rounded,
+                                color: Colors.white,
+                                size: 24,
+                              ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 String rupiah(double angka) => DataSaungLobster.formatRupiah(angka);
 
 /// Kartu Skeleton Shimmer Liquid Glass adaptif Dark & Light Mode
