@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:saunglobster/models/akun_pengguna.dart';
+import 'package:saunglobster/services/notification_service.dart';
 import 'package:saunglobster/state/data_saung_lobster.dart';
 
 class AuthResult {
@@ -444,6 +445,208 @@ class SaungFirebaseService {
     }
   }
 
+  /// Mengubah password akun aktif secara langsung (in-app) dengan re-autentikasi wajib.
+  Future<AuthResult> ubahPasswordLangsung({
+    required String passwordLama,
+    required String passwordBaru,
+  }) async {
+    if (passwordLama.isEmpty) {
+      return const AuthResult(
+        isSuccess: false,
+        title: 'Password Lama Kosong',
+        message: 'Mohon masukkan password lama Anda terlebih dahulu.',
+      );
+    }
+    if (passwordBaru.length < 6) {
+      return const AuthResult(
+        isSuccess: false,
+        title: 'Password Baru Terlalu Pendek',
+        message: 'Password baru terlalu lemah (minimal 6 karakter).',
+      );
+    }
+    if (passwordBaru == passwordLama) {
+      return const AuthResult(
+        isSuccess: false,
+        title: 'Password Sama',
+        message: 'Password baru tidak boleh sama dengan password lama.',
+      );
+    }
+
+    final user = auth.currentUser;
+    final email = user?.email;
+    if (user == null || email == null || email.isEmpty) {
+      return const AuthResult(
+        isSuccess: false,
+        title: 'Sesi Tidak Ditemukan',
+        message:
+            'Sesi login Anda tidak valid. Silakan keluar lalu masuk kembali.',
+      );
+    }
+
+    try {
+      final credential = EmailAuthProvider.credential(
+        email: email,
+        password: passwordLama,
+      );
+      await user.reauthenticateWithCredential(credential);
+      await user.updatePassword(passwordBaru);
+
+      return const AuthResult(
+        isSuccess: true,
+        title: 'Password Diperbarui',
+        message:
+            'Password akun Anda berhasil diubah. Gunakan password baru untuk login berikutnya.',
+      );
+    } on FirebaseAuthException catch (e) {
+      return AuthResult(
+        isSuccess: false,
+        title: 'Gagal Mengubah Password',
+        message: _mapPasswordOrDeleteError(e, isDeleteFlow: false),
+      );
+    } catch (e) {
+      return AuthResult(
+        isSuccess: false,
+        title: 'Terjadi Kesalahan',
+        message: 'Tidak dapat mengubah password saat ini. ($e)',
+      );
+    }
+  }
+
+  /// Menghapus akun & profil `users/{uid}` secara permanen (KHUSUS Petani & Restoran).
+  /// Data historis pada koleksi `supplies` dan `orders` tetap dipertahankan untuk pembukuan Admin.
+  ///
+  /// Catatan transisi UI: jika pemanggil sedang menahan `sedangProsesAuth.value = true`
+  /// untuk menampilkan dialog feedback sebelum berpindah ke `LoginPage`, pemanggil
+  /// bertanggung jawab mengosongkan `DataSaungLobster.instance.setAkunAktif(null)` dan
+  /// melepas `sedangProsesAuth.value = false` setelah modal/dialog selesai ditutup.
+  Future<AuthResult> hapusAkunPermanen({
+    required String passwordKonfirmasi,
+    bool kelolaTransisiAuth = false,
+  }) async {
+    if (passwordKonfirmasi.isEmpty) {
+      return const AuthResult(
+        isSuccess: false,
+        title: 'Password Konfirmasi Kosong',
+        message: 'Masukkan password akun Anda untuk mengonfirmasi penghapusan.',
+      );
+    }
+
+    final user = auth.currentUser;
+    final email = user?.email;
+    if (user == null || email == null || email.isEmpty) {
+      return const AuthResult(
+        isSuccess: false,
+        title: 'Sesi Tidak Ditemukan',
+        message:
+            'Sesi login tidak ditemukan. Silakan masuk ulang terlebih dahulu.',
+      );
+    }
+
+    final akunAktif = DataSaungLobster.instance.akunAktif;
+    if (akunAktif?.peran == 'Admin' || email.toLowerCase() == adminEmail) {
+      return const AuthResult(
+        isSuccess: false,
+        title: 'Tidak Diizinkan',
+        message: 'Akun Admin utama tidak dapat dihapus dari aplikasi.',
+      );
+    }
+
+    bool menahanAuthLokal = false;
+    try {
+      // 1. Re-autentikasi wajib SEBELUM menyentuh Firestore
+      final credential = EmailAuthProvider.credential(
+        email: email,
+        password: passwordKonfirmasi,
+      );
+      await user.reauthenticateWithCredential(credential);
+
+      // 2. Verifikasi ulang peran di Firestore (proteksi ganda untuk Admin)
+      final profilDoc = await _usersRef.doc(user.uid).get();
+      final peranFirestore = profilDoc.data()?['peran'] as String?;
+      if (peranFirestore == 'Admin') {
+        return const AuthResult(
+          isSuccess: false,
+          title: 'Tidak Diizinkan',
+          message: 'Akun Admin utama tidak dapat dihapus dari aplikasi.',
+        );
+      }
+
+      // 3. Tutup overlay FloatingNotificationBar & hentikan seluruh listener real-time
+      NotificationService.instance.hentikanListener();
+      DataSaungLobster.instance.hentiSinkronisasiFirestore();
+
+      // 4. Hapus dokumen profil `users/{uid}` TERLEBIH DAHULU saat sesi masih aktif
+      await _usersRef.doc(user.uid).delete();
+
+      // 5. Jika tidak ditahan oleh UI pemanggil, tahan sejenak selama user.delete()
+      if (kelolaTransisiAuth && !sedangProsesAuth.value) {
+        sedangProsesAuth.value = true;
+        menahanAuthLokal = true;
+      }
+
+      // 6. Hapus akun secara permanen dari Firebase Authentication
+      await user.delete();
+
+      // 7. Jika dikelola lokal, bersihkan akun aktif sekarang
+      if (kelolaTransisiAuth) {
+        DataSaungLobster.instance.setAkunAktif(null);
+      }
+
+      return const AuthResult(
+        isSuccess: true,
+        title: 'Akun Dihapus Permanen',
+        message:
+            'Akun dan profil Anda telah dihapus secara permanen dari sistem SaungLobster. Anda dapat mendaftar kembali kapan saja.',
+      );
+    } on FirebaseAuthException catch (e) {
+      return AuthResult(
+        isSuccess: false,
+        title: 'Gagal Menghapus Akun',
+        message: _mapPasswordOrDeleteError(e, isDeleteFlow: true),
+      );
+    } on FirebaseException catch (e) {
+      return AuthResult(
+        isSuccess: false,
+        title: 'Gagal Menghapus Profil',
+        message: e.code == 'permission-denied'
+            ? 'Akses penghapusan profil ditolak oleh aturan Firestore. Pastikan firestore.rules terbaru sudah di-deploy.'
+            : (e.message ??
+                'Terjadi kendala saat menghapus data profil (${e.code}).'),
+      );
+    } catch (e) {
+      return AuthResult(
+        isSuccess: false,
+        title: 'Terjadi Kesalahan',
+        message: 'Tidak dapat menghapus akun saat ini. ($e)',
+      );
+    } finally {
+      if (menahanAuthLokal) {
+        sedangProsesAuth.value = false;
+      }
+    }
+  }
+
+  String _mapPasswordOrDeleteError(
+    FirebaseAuthException e, {
+    required bool isDeleteFlow,
+  }) {
+    switch (e.code) {
+      case 'wrong-password':
+      case 'invalid-credential':
+        return isDeleteFlow
+            ? 'Password konfirmasi tidak sesuai.'
+            : 'Password lama tidak sesuai.';
+      case 'weak-password':
+        return 'Password baru terlalu lemah (minimal 6 karakter).';
+      case 'too-many-requests':
+        return 'Terlalu banyak percobaan, coba beberapa saat lagi.';
+      case 'requires-recent-login':
+        return 'Demi keamanan, silakan keluar lalu masuk kembali sebelum melakukan tindakan ini.';
+      default:
+        return mapAuthErrorMessage(e);
+    }
+  }
+
   /// Memuat profil untuk user yang sudah login otomatis di AuthGate.
   /// Jika `isActive == false`, memaksa signOut dan menyimpan notice.
   Future<AkunPengguna?> loadActiveSessionProfile(User user) async {
@@ -475,6 +678,7 @@ class SaungFirebaseService {
   }
 
   Future<void> signOut() async {
+    NotificationService.instance.hentikanListener();
     DataSaungLobster.instance.setAkunAktif(null);
     await auth.signOut();
   }

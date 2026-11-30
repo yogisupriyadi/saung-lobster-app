@@ -294,8 +294,18 @@ class _ConnectivityBannerWrapperState
 }
 
 /// Gerbang autentikasi berbasis StreamBuilder FirebaseAuth.authStateChanges().
-class AuthGate extends StatelessWidget {
+/// Menyimpan tampilan aktif terakhir saat `sedangProsesAuth == true` agar
+/// `LoginPage` maupun `DashboardPage` tidak pernah dibongkar mendadak ketika
+/// modal/dialog feedback masih terbuka di Navigator (mencegah `_dependents.isEmpty`).
+class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
+
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  Widget? _activeScreen;
 
   @override
   Widget build(BuildContext context) {
@@ -305,10 +315,12 @@ class AuthGate extends StatelessWidget {
         return ValueListenableBuilder<bool>(
           valueListenable: SaungFirebaseService.instance.sedangProsesAuth,
           builder: (context, sedangProses, _) {
-            // Tahan di LoginPage pada posisi tree & key yang sama selama proses
-            // auth / dialog feedback berjalan agar animasi tidak pernah terpotong.
+            // Tahan layar yang sedang aktif (baik LoginPage saat login/daftar
+            // maupun DashboardPage saat hapus akun/logout) sampai seluruh modal
+            // dan GlassFeedbackDialog benar-benar selesai ditutup.
             if (sedangProses) {
-              return const LoginPage(key: ValueKey('auth_login_page'));
+              return _activeScreen ??
+                  const LoginPage(key: ValueKey('auth_login_page'));
             }
 
             if (authSnapshot.connectionState == ConnectionState.waiting) {
@@ -319,13 +331,17 @@ class AuthGate extends StatelessWidget {
 
             final user = authSnapshot.data;
             if (user == null) {
-              return const LoginPage(key: ValueKey('auth_login_page'));
+              const loginScreen = LoginPage(key: ValueKey('auth_login_page'));
+              _activeScreen = loginScreen;
+              return loginScreen;
             }
 
-            return _SessionProfileGate(
+            final sessionScreen = _SessionProfileGate(
               key: ValueKey(user.uid),
               user: user,
             );
+            _activeScreen = sessionScreen;
+            return sessionScreen;
           },
         );
       },

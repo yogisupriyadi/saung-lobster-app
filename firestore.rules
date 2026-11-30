@@ -60,7 +60,11 @@ service cloud.firestore {
         request.resource.data.get('isVerified', false) == resource.data.get('isVerified', false)
       );
 
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || (
+        isSignedIn() &&
+        request.auth.uid == uid &&
+        resource.data.peran != 'Admin'
+      );
     }
 
     // =====================================================

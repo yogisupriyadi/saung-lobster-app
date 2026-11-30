@@ -370,6 +370,9 @@ class NotificationService {
     });
   }
 
+  /// Menutup Floating Notification Bar overlay jika sedang tampil.
+  void tutupBannerAktif() => _tutupBannerAktif();
+
   void _tutupBannerAktif() {
     _bannerTimer?.cancel();
     _bannerTimer = null;
@@ -441,6 +444,7 @@ class _FloatingGlassNotifBannerState extends State<_FloatingGlassNotifBanner>
 
   @override
   void dispose() {
+    _controller.stop();
     _controller.dispose();
     super.dispose();
   }
