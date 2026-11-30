@@ -338,6 +338,20 @@ class _CheckoutRestoranPageState extends State<CheckoutRestoranPage> {
     final edit = widget.editItem;
     final statusLunas = _bisaBayarSekarang && _bayarLangsung;
 
+    // Validasi akses metode Tempo hanya untuk Restoran Terverifikasi
+    final isVerifiedResto = data.akunAktif?.isVerified ?? false;
+    if (_metodePembayaran.toLowerCase().contains('tempo') &&
+        !isVerifiedResto) {
+      await GlassFeedbackDialog.show(
+        context,
+        isSuccess: false,
+        title: 'Fitur Tempo Terkunci',
+        message:
+            'Verifikasi akun oleh Admin terlebih dahulu untuk menggunakan metode pembayaran Tempo.',
+      );
+      return;
+    }
+
     // Validasi radius pengiriman maksimal 50 km dari Gudang Utama
     final cekRadius = await MediaLocationService.instance
         .validasiRadiusKeGudang(_lat, _lng);
@@ -440,7 +454,7 @@ class _CheckoutRestoranPageState extends State<CheckoutRestoranPage> {
         child: Stack(
           children: [
             ListView(
-              padding: EdgeInsets.fromLTRB(16, headerH + 8, 16, 122),
+              padding: EdgeInsets.fromLTRB(16, headerH + 8, 16, 178),
               children: [
                 // 1. KARTU ALAMAT PENGIRIMAN
                 GlassCard(
@@ -892,37 +906,64 @@ class _CheckoutRestoranPageState extends State<CheckoutRestoranPage> {
                       ),
                       const SizedBox(height: 10),
                       ...DataSaungLobster.daftarMetodeBayarResto.map((metode) {
-                        final terpilih = _metodePembayaran == metode;
+                        final isTempoOpt =
+                            metode.toLowerCase().contains('tempo');
+                        final isVerifiedResto =
+                            data.akunAktif?.isVerified ?? false;
+                        final terkunci = isTempoOpt && !isVerifiedResto;
+                        final terpilih =
+                            !terkunci && _metodePembayaran == metode;
+
                         return GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              _metodePembayaran = metode;
-                              if (!_bisaBayarSekarang) {
-                                _bayarLangsung = false;
-                              }
-                            });
-                          },
+                          onTap: terkunci
+                              ? () {
+                                  GlassFeedbackDialog.show(
+                                    context,
+                                    isSuccess: false,
+                                    title: 'Khusus Mitra Terverifikasi',
+                                    message:
+                                        'Verifikasi akun oleh Admin untuk membuka fitur pembayaran Tempo 7 Hari.',
+                                  );
+                                }
+                              : () {
+                                  setState(() {
+                                    _metodePembayaran = metode;
+                                    if (!_bisaBayarSekarang) {
+                                      _bayarLangsung = false;
+                                    }
+                                  });
+                                },
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 180),
                             margin: const EdgeInsets.only(bottom: 8),
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(14),
-                              color: terpilih
-                                  ? merah.withValues(alpha: dark ? 0.16 : 0.08)
-                                  : Colors.transparent,
+                              color: terkunci
+                                  ? teksSekunder.withValues(alpha: 0.06)
+                                  : terpilih
+                                      ? merah.withValues(
+                                          alpha: dark ? 0.16 : 0.08,
+                                        )
+                                      : Colors.transparent,
                               border: Border.all(
-                                color: terpilih
-                                    ? merah
-                                    : teksSekunder.withValues(alpha: 0.22),
+                                color: terkunci
+                                    ? teksSekunder.withValues(alpha: 0.16)
+                                    : terpilih
+                                        ? merah
+                                        : teksSekunder.withValues(alpha: 0.22),
                                 width: terpilih ? 1.4 : 1,
                               ),
                             ),
                             child: Row(
                               children: [
                                 Icon(
-                                  _ikonMetodeBayar(metode),
-                                  color: terpilih ? merah : teksSekunder,
+                                  terkunci
+                                      ? Icons.lock_outline_rounded
+                                      : _ikonMetodeBayar(metode),
+                                  color: terkunci
+                                      ? teksSekunder.withValues(alpha: 0.6)
+                                      : (terpilih ? merah : teksSekunder),
                                   size: 20,
                                 ),
                                 const SizedBox(width: 10),
@@ -934,27 +975,41 @@ class _CheckoutRestoranPageState extends State<CheckoutRestoranPage> {
                                       Text(
                                         metode,
                                         style: TextStyle(
-                                          color: teksUtama,
+                                          color: terkunci
+                                              ? teksSekunder
+                                              : teksUtama,
                                           fontWeight: FontWeight.bold,
                                           fontSize: 13.5,
                                         ),
                                       ),
                                       const SizedBox(height: 2),
                                       Text(
-                                        _infoMetodeBayar(metode),
+                                        terkunci
+                                            ? 'Verifikasi akun oleh Admin untuk membuka fitur Tempo'
+                                            : _infoMetodeBayar(metode),
                                         style: TextStyle(
-                                          color: teksSekunder,
+                                          color: terkunci
+                                              ? emas
+                                              : teksSekunder,
                                           fontSize: 11,
+                                          fontWeight: terkunci
+                                              ? FontWeight.w600
+                                              : FontWeight.normal,
                                         ),
                                       ),
                                     ],
                                   ),
                                 ),
                                 Icon(
-                                  terpilih
-                                      ? Icons.check_circle_rounded
-                                      : Icons.radio_button_unchecked_rounded,
-                                  color: terpilih ? merah : teksSekunder,
+                                  terkunci
+                                      ? Icons.verified_user_outlined
+                                      : terpilih
+                                          ? Icons.check_circle_rounded
+                                          : Icons
+                                              .radio_button_unchecked_rounded,
+                                  color: terkunci
+                                      ? teksSekunder.withValues(alpha: 0.5)
+                                      : (terpilih ? merah : teksSekunder),
                                   size: 20,
                                 ),
                               ],
@@ -1049,52 +1104,61 @@ class _CheckoutRestoranPageState extends State<CheckoutRestoranPage> {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                   child: GlassCard(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-                    borderRadius: 22,
-                    child: Row(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    borderRadius: 24,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'Total Pembayaran',
-                                style: TextStyle(
-                                  color: teksSekunder,
-                                  fontSize: 11,
-                                ),
-                              ),
-                              Text(
-                                rupiah(totalBayar),
-                                style: const TextStyle(
-                                  color: merah,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 18,
-                                ),
-                              ),
-                              if (biayaKemasan <= 0)
-                                const Text(
-                                  'Hemat Rp10.000 (Kardus Gratis)',
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'Total Pembayaran',
                                   style: TextStyle(
-                                    color: hijau,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
+                                    color: teksSekunder,
+                                    fontSize: 11,
                                   ),
                                 ),
-                            ],
-                          ),
+                                if (biayaKemasan <= 0)
+                                  const Text(
+                                    'Kardus Gratis • Garansi Hidup',
+                                    style: TextStyle(
+                                      color: hijau,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            Text(
+                              rupiah(totalBayar),
+                              style: const TextStyle(
+                                color: merah,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 19,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 10),
-                        SizedBox(
-                          width: 152,
-                          child: GlassPrimaryButton(
+                        const SizedBox(height: 10),
+                        if (maxStok > 0)
+                          GlassSlideToConfirm(
                             label: widget.editItem != null
-                                ? 'Simpan'
-                                : 'Buat Pesanan',
-                            onPressed: maxStok > 0 ? _buatPesanan : null,
+                                ? 'Geser untuk Simpan Pesanan'
+                                : 'Geser untuk Buat Pesanan',
+                            accentColor: merah,
+                            onConfirmed: _buatPesanan,
+                          )
+                        else
+                          const GlassPrimaryButton(
+                            label: 'Stok Habis',
+                            onPressed: null,
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -1193,13 +1257,22 @@ class BerandaRestoranPage extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Halo, $namaResto',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'Halo, $namaResto',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (akun?.isVerified == true)
+                        badgeTerverifikasi(context, onColoredBanner: true),
+                    ],
                   ),
                   const SizedBox(height: 5),
                   Text(
@@ -1751,8 +1824,29 @@ class PesananRestoranSayaPage extends StatelessWidget {
           onRefresh: data.muatUlangFirestore,
           child: ListView.builder(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 118),
-          itemCount: daftarSaya.length,
+          itemCount: daftarSaya.length + (data.hasMoreOrders ? 1 : 0),
           itemBuilder: (context, index) {
+            if (index >= daftarSaya.length) {
+              return Padding(
+                padding: const EdgeInsets.only(top: 6, bottom: 12),
+                child: OutlinedButton.icon(
+                  onPressed: data.muatLebihBanyakPesanan,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: merah,
+                    side: BorderSide(color: merah.withValues(alpha: 0.5)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  icon: const Icon(Icons.expand_more_rounded),
+                  label: const Text(
+                    'Muat Lebih Banyak',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              );
+            }
             final o = daftarSaya[index];
             final warnaKirim = o.statusKirim == 'Selesai'
                 ? hijau
@@ -1823,6 +1917,27 @@ class PesananRestoranSayaPage extends StatelessWidget {
                               o.isLunas ? 'Lunas' : 'Tempo',
                               o.isLunas ? hijau : merah,
                             ),
+                            if (badgeStatusJatuhTempo(
+                                  context,
+                                  o.jatuhTempo,
+                                  o.isLunas,
+                                ) !=
+                                null)
+                              badgeStatusJatuhTempo(
+                                context,
+                                o.jatuhTempo,
+                                o.isLunas,
+                              )!,
+                            if (o.statusKlaimDoa != 'Tidak Ada')
+                              badgeStatus(
+                                context,
+                                'DoA: ${o.statusKlaimDoa}',
+                                o.statusKlaimDoa == 'Disetujui'
+                                    ? hijau
+                                    : o.statusKlaimDoa == 'Ditolak'
+                                        ? merah
+                                        : emas,
+                              ),
                             if (o.garansiHidup)
                               badgeStatus(context, 'Garansi Hidup', hijau),
                           ],

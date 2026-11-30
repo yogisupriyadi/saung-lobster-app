@@ -24,6 +24,12 @@ class PesananRestoran {
   double latitude;
   double longitude;
   String? buktiBayarUrl;
+  DateTime? jatuhTempo;
+  DateTime? konfirmasiTerimaAt;
+  double? beratMatiKg;
+  String? catatanDoa;
+  String? fotoDoaUrl;
+  String statusKlaimDoa; // 'Tidak Ada' | 'Diajukan' | 'Disetujui' | 'Ditolak'
 
   PesananRestoran({
     required this.id,
@@ -49,6 +55,12 @@ class PesananRestoran {
     this.latitude = -6.8588,
     this.longitude = 107.4792,
     this.buktiBayarUrl,
+    this.jatuhTempo,
+    this.konfirmasiTerimaAt,
+    this.beratMatiKg,
+    this.catatanDoa,
+    this.fotoDoaUrl,
+    this.statusKlaimDoa = 'Tidak Ada',
   }) : docId = (docId != null && docId.isNotEmpty) ? docId : 'ord_$id';
 
   double get subtotalProduk => beratKg * hargaJualPerKg;
@@ -68,13 +80,13 @@ class PesananRestoran {
   }
 
   factory PesananRestoran.fromMap(String docId, Map<String, dynamic> data) {
-    DateTime? parsedCreated;
-    final rawCreated = data['createdAt'];
-    if (rawCreated is Timestamp) {
-      parsedCreated = rawCreated.toDate();
-    } else if (rawCreated is String) {
-      parsedCreated = DateTime.tryParse(rawCreated);
+    DateTime? parseOptDate(dynamic raw) {
+      if (raw is Timestamp) return raw.toDate();
+      if (raw is String) return DateTime.tryParse(raw);
+      return null;
     }
+
+    final parsedCreated = parseOptDate(data['createdAt']);
 
     final rawId = (data['id'] as num?)?.toInt();
     final fallbackId = rawId ?? (docId.hashCode.abs() % 90000 + 10000);
@@ -106,6 +118,12 @@ class PesananRestoran {
       latitude: (data['latitude'] as num?)?.toDouble() ?? -6.8588,
       longitude: (data['longitude'] as num?)?.toDouble() ?? 107.4792,
       buktiBayarUrl: data['buktiBayarUrl'] as String?,
+      jatuhTempo: parseOptDate(data['jatuhTempo']),
+      konfirmasiTerimaAt: parseOptDate(data['konfirmasiTerimaAt']),
+      beratMatiKg: (data['beratMatiKg'] as num?)?.toDouble(),
+      catatanDoa: data['catatanDoa'] as String?,
+      fotoDoaUrl: data['fotoDoaUrl'] as String?,
+      statusKlaimDoa: (data['statusKlaimDoa'] as String?) ?? 'Tidak Ada',
     );
   }
 
@@ -132,6 +150,14 @@ class PesananRestoran {
       'latitude': latitude,
       'longitude': longitude,
       'buktiBayarUrl': buktiBayarUrl,
+      'jatuhTempo': jatuhTempo != null ? Timestamp.fromDate(jatuhTempo!) : null,
+      'konfirmasiTerimaAt': konfirmasiTerimaAt != null
+          ? Timestamp.fromDate(konfirmasiTerimaAt!)
+          : null,
+      'beratMatiKg': beratMatiKg,
+      'catatanDoa': catatanDoa,
+      'fotoDoaUrl': fotoDoaUrl,
+      'statusKlaimDoa': statusKlaimDoa,
       if (isNew) 'createdAt': FieldValue.serverTimestamp(),
     };
   }

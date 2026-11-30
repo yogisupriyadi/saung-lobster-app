@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:saunglobster/screens/admin_pages.dart';
+import 'package:saunglobster/screens/chat_pages.dart';
 import 'package:saunglobster/screens/kelola_member_page.dart';
 import 'package:saunglobster/screens/notifikasi_page.dart';
 import 'package:saunglobster/screens/petani_pages.dart';
+import 'package:saunglobster/screens/pos_timbang_page.dart';
 import 'package:saunglobster/screens/profil_page.dart';
 import 'package:saunglobster/screens/restoran_pages.dart';
+import 'package:saunglobster/screens/scan_qr_restock_page.dart';
+import 'package:saunglobster/services/chat_service.dart';
 import 'package:saunglobster/services/notification_service.dart';
 import 'package:saunglobster/state/data_saung_lobster.dart';
 import 'package:saunglobster/widgets/komponen_ui.dart';
@@ -97,6 +101,30 @@ class _DashboardPageState extends State<DashboardPage> {
           actionIcon = Icons.add_rounded;
           actionTooltip = 'Aksi Cepat';
           quickActions = [
+            GlassQuickAction(
+              icon: Icons.qr_code_2_rounded,
+              label: 'Pos Timbang & QR',
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const PosTimbangPage(),
+                  ),
+                );
+              },
+            ),
+            GlassQuickAction(
+              icon: Icons.qr_code_scanner_rounded,
+              label: 'Scan QR Restock',
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const ScanQrRestockPage(),
+                  ),
+                );
+              },
+            ),
             GlassQuickAction(
               icon: Icons.receipt_long_rounded,
               label: 'Catat Order',
@@ -252,6 +280,117 @@ class _DashboardPageState extends State<DashboardPage> {
                 ),
                 actions: [
                   const ThemeToggleButton(size: 34),
+                  const SizedBox(width: 8),
+                  ValueListenableBuilder<int>(
+                    valueListenable: ChatService.instance.totalUnreadChat,
+                    builder: (context, unreadChat, _) {
+                      final dark = isTemaGelap(context);
+                      return Tooltip(
+                        message: peran == 'Admin'
+                            ? 'Daftar Chat Mitra'
+                            : 'Chat Admin SaungLobster',
+                        child: GestureDetector(
+                          onTap: () {
+                            if (peran == 'Admin') {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const DaftarChatAdminPage(),
+                                ),
+                              );
+                            } else if (akun != null) {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => RuangChatPage(
+                                    partnerUid: akun.id,
+                                    partnerName: akun.nama,
+                                    partnerRole: akun.peran,
+                                    partnerPhotoUrl: akun.photoUrl,
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          child: SizedBox(
+                            width: 38,
+                            height: 38,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              clipBehavior: Clip.none,
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: dark
+                                        ? Colors.white.withValues(alpha: 0.12)
+                                        : Colors.white.withValues(alpha: 0.85),
+                                    border: Border.all(
+                                      color: dark
+                                          ? Colors.white.withValues(alpha: 0.24)
+                                          : merah.withValues(alpha: 0.25),
+                                      width: 1.2,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: merah.withValues(alpha: 0.18),
+                                        blurRadius: 10,
+                                        offset: const Offset(0, 3),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Icon(
+                                    unreadChat > 0
+                                        ? Icons.chat_rounded
+                                        : Icons.chat_bubble_outline_rounded,
+                                    size: 17,
+                                    color: dark ? Colors.white : merah,
+                                  ),
+                                ),
+                                if (unreadChat > 0)
+                                  Positioned(
+                                    top: 0,
+                                    right: 0,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1.5,
+                                      ),
+                                      constraints: const BoxConstraints(
+                                        minWidth: 16,
+                                        minHeight: 16,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: merah,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: Colors.white,
+                                          width: 1.2,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        unreadChat > 99
+                                            ? '99+'
+                                            : '$unreadChat',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.bold,
+                                          height: 1.1,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                   const SizedBox(width: 8),
                   ValueListenableBuilder<int>(
                     valueListenable:
