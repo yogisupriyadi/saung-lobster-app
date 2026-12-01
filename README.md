@@ -42,7 +42,7 @@ Sistem dirancang dengan topologi **Hub-and-Spoke** serta isolasi hak akses tingk
 | :--- | :--- | :--- |
 | **Android APK (Release)** | Paket rilis teroptimasi R8 & `--split-per-abi` (`arm64-v8a`, **30,32 MB**) | [Download SaungLobster-v1.0.0-arm64.apk](https://github.com/yogisupriyadi/saung-lobster-app/releases/download/v1.0.0/SaungLobster-v1.0.0-arm64.apk) |
 | **Halaman Rilis** | Catatan rilis lengkap dan aset biner `v1.0.0` | [GitHub Releases v1.0.0](https://github.com/yogisupriyadi/saung-lobster-app/releases/latest) |
-| **Laporan & Dokumentasi** | Laporan lengkap (BAB I-V, Diagram UML, ERD NoSQL, & Hasil Pengujian) | [Buka Folder `docs`](.docs/Laporan_UTS_Pemrograman_Mobile_II_SaungLobster.pdf) |
+| **Laporan & Dokumentasi** | Laporan lengkap (BAB I-V, Diagram UML, ERD NoSQL, & Hasil Pengujian) | [Buka Folder docs](docs/Laporan_UTS_Pemrograman_Mobile_II_SaungLobster.pdf) |
 | **Aturan Keamanan Server** | Implementasi *Role-Based Access Control* (RBAC) Cloud Firestore | [Lihat `firestore.rules`](./firestore.rules) |
 
 ---
